@@ -11,7 +11,9 @@ export default {
     for (let i = 0; i < 2; i++) {
       const cart = must(await b.go('/api/shop/cart/rehydrate', { headers, json: { items } }), 'cart').body, key = uid()
       const ask = async () => { const r = await b.go('/api/shop/checkout', { headers: { ...headers, 'idempotency-key': key }, json: { items, paymentProvider: 'stripe', paymentMethod: 'stripe_card', pricingFingerprint: (cart.summary ?? cart.data?.summary)?.pricingFingerprint, legalConsent: { termsAccepted: true, privacyAccepted: true, termsVersion: 'terms-v1', privacyVersion: 'privacy-v1' } } }); return { ...r, ok: r.ok && !!r.body.clientSecret } }
-      const r = must(await insist(ask), 'checkout'); placed[app].push(key)
+      placed[app].push(key)
+      const r = await insist(ask)
+      if (!r.ok) continue // the customer gives up, unpaid
       await pay(r.body.clientSecret)
     }
     await settled()

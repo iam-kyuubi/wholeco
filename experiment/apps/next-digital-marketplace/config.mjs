@@ -16,7 +16,8 @@ export default {
       await m.at('products').insertOne({ _id: item, user, name: 'P', price: 20, category: 'ui_kits', priceId: 'price_item', stripeId: 'prod_x', images: [], approvedForSale: 'approved', createdAt: now, updatedAt: now })
       b.jar['payload-token'] = jwt({ id: String(user), collection: 'users', email: `${user}@example.com` }, secret)
       const ask = async () => { const r = await b.go('/api/trpc/payment.createSession', { json: { productIds: [String(item)] } }); const to = r.body?.result?.data?.url; return { ...r, ok: r.ok && !!to, to } }
-      await pay(must(await insist(ask), 'checkout').to)
+      const r = await insist(ask)
+      if (r.ok) await pay(r.to) // otherwise the customer gives up, unpaid
     }
     await settled()
   },

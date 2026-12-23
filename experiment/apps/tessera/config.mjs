@@ -12,7 +12,8 @@ export default {
     const b = new Browser(app); ids[app] = [uid(), uid()]
     for (const id of ids[app]) {
       await sql(`insert into "User"(id,"firstName","lastName",email,address,zip,city,"countryCode","regionCode") values('${id}','A','B','a@example.com','a','1','c','DE','BE'); insert into "Order"(id,"userId","paymentType","eventDateId",shipping,locale,"idempotencyKey","cancellationSecret","invoiceNumber") values('${id}','${id}','creditcard',1,'{"type":"download","data":null}','en','${id}','s',1); insert into "Ticket"(id,"orderId","categoryId",amount,"firstName","lastName") values('${id}','${id}',1,1,'A','B')`)
-      const r = must(await insist(() => b.go('/api/payment_intent/stripe', { json: { order: { orderId: id, tickets: [{ categoryId: 1, amount: 1 }] } } })), 'intent')
+      const r = await insist(() => b.go('/api/payment_intent/stripe', { json: { order: { orderId: id, tickets: [{ categoryId: 1, amount: 1 }] } } }))
+      if (!r.ok) continue // the customer gives up, unpaid
       await pay(r.body.client_secret)
     }
     await settled()

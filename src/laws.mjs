@@ -21,7 +21,9 @@ export function judge(company, orders, returns = []) {
     if (order?.fulfilled > 1) add('fulfilled_once', ref, { times: order.fulfilled })
     const due = returns.filter(r => r.ref === ref).reduce((a, r) => a + r.amount, 0)
     // Refunding a duplicate capture or a dead order is a repair, so only judge returns on a single live capture.
-    if (live && pays.length === 1 && refunded > due) add('return_refunded_once', ref, { due, refunded })
+    // The person who asked may have seen an error while the shop went on to record the refund correctly. That is not a loss.
+    const known = Math.max(due, order?.refunded ?? 0, order?.status === 'returned' && (company.refunds ?? []).filter(r => pays.some(p => p.id === r.payment_id)).length === 1 ? refunded : 0)
+    if (live && pays.length === 1 && refunded > known) add('return_refunded_once', ref, { due, refunded })
     if (due > refunded) add('return_is_refunded', ref, { due, refunded })
   }
   return broken

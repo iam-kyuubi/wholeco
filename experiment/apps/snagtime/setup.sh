@@ -3,3 +3,7 @@ npm ci
 npx prisma generate
 npx prisma migrate deploy
 npx tsx prisma/seed.ts
+# A development build made ahead of time, so runs do not compile pages again.
+sed -i 's/^export default nextConfig;/nextConfig.experimental = { allowDevelopmentBuild: true };\nexport default nextConfig;/' apps/web/next.config.ts
+export NEXT_TELEMETRY_DISABLED=1 BOOKING_CAPABILITY_SECRET=0123456789abcdef0123456789abcdefx EMAIL_TOKEN_SECRET=0123456789abcdef0123456789abcdefy TOKEN_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef NEXT_PUBLIC_APP_URL=http://127.0.0.1:3000 CALENDAR_PROVIDER=local EMAIL_PROVIDER=local PAYMENTS_PROVIDER=stripe STRIPE_SECRET_KEY=sk_test_x STRIPE_WEBHOOK_SECRET=whsec_x
+cd apps/web && NODE_ENV=development npx next build

@@ -12,7 +12,8 @@ export default {
     const visit = b => async (path, json) => { const r = await b.go('/api/trpc/' + path, { json: { json }, headers: { origin: app } }); return { ...r, d: r.body.result?.data?.json } }
     for (let i = 0; i < 2; i++) { // two customers
       const n = next++, b = new Browser(app), call = visit(b); who[app].push(`u${n + 1}`); b.jar['next-auth.session-token'] = cookies[n]
-      const { d } = must(await insist(() => call('order.checkout', { productId: 'pack', successUrl: app + '/payment/success', cancelUrl: app + '/' })), 'checkout')
+      const r = await insist(() => call('order.checkout', { productId: 'pack', successUrl: app + '/payment/success', cancelUrl: app + '/' })), { d } = r
+      if (!r.ok) continue // the customer gives up, unpaid
       if (!d?.url) throw new Error('no checkout url: ' + JSON.stringify(d))
       // Its success page asks the server to confirm the payment.
       await pay(d.url, { returned: () => call('order.confirmPayment', { paymentId: d.paymentId }) })

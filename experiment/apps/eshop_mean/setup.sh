@@ -1,7 +1,8 @@
 export HUSKY=0
 npm ci || npm install
 npm run db:migrate
-npx tsx --tsconfig server/tsconfig.json server/scripts/db-seed.ts
+echo '{"compilerOptions":{"experimentalDecorators":true,"emitDecoratorMetadata":true,"esModuleInterop":true,"module":"commonjs","target":"es2018"}}' > tsconfig.seed.json
+npx tsx --tsconfig tsconfig.seed.json server/scripts/db-seed.ts
 npm run build:server
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'S'
 insert into users(email,password_hash,roles) values('admin@example.com','x','{admin}');

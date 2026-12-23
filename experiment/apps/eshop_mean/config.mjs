@@ -10,15 +10,18 @@ export default {
     for (let i = 0; i < 2; i++) {
       const b = new Browser(app)
       must(await b.go('/api/cart/add?id=11111111-1111-4111-8111-111111111111', { headers: lang }), 'cart')
-      const { body } = must(await insist(() => b.go('/api/payments/intent', { headers: lang, json: { email: 'a@example.com', addresses: [{ line1: 'a', city: 'b', zip: '1', country: 'c' }] } })), 'intent')
+      const r = await insist(() => b.go('/api/payments/intent', { headers: lang, json: { email: 'a@example.com', addresses: [{ line1: 'a', city: 'b', zip: '1', country: 'c' }] } }))
+      if (!r.ok) continue // the customer gives up, unpaid
+      const { body } = r
       placed[app].push(body.orderId)
       const back = () => b.go('/api/payments/complete', { headers: lang, json: { orderId: body.orderId } })
       await pay(body.clientSecret, { returned: back })
     }
     await settled()
     const admin = new Browser(app), id = placed[app][1]
-    const r = await insist(() => admin.go(`/api/admin/orders/${id}/refund`, { json: { amount: 5 }, headers: { authorization: `Bearer ${jwt({ email: 'admin@example.com' }, 'secret')}` } }))
-    if (r.ok) accepted(id, 500)
+    if (!id) return
+    const back = await insist(() => admin.go(`/api/admin/orders/${id}/refund`, { json: { amount: 5 }, headers: { authorization: `Bearer ${jwt({ email: 'admin@example.com' }, 'secret')}` } }))
+    if (back.ok) accepted(id, 500)
   },
-  orders: async ({ app }) => (await rows(`select order_number, status, amount from orders where order_number in (${placed[app].map(i => `'${i}'`)})`)).map(o => ({ ref: o.order_number, total: Math.round(o.amount * 100), status: /PAID|SHIPPING|COMPLETED/.test(o.status) ? 'paid' : o.status === 'REFUNDED' ? 'returned' : 'pending' })),
+  orders: async ({ app }) => (await rows(`select order_number, status, amount, amount_refunded from orders where order_number in (${placed[app].map(i => `'${i}'`)})`)).map(o => ({ ref: o.order_number, total: Math.round(o.amount * 100), refunded: Math.round((o.amount_refunded ?? 0) * 100), status: /PAID|SHIPPING|COMPLETED/.test(o.status) ? 'paid' : o.status === 'REFUNDED' ? 'returned' : 'pending' })),
 }

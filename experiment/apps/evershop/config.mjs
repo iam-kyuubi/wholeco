@@ -15,7 +15,9 @@ export default {
       const cart = (await b.go('/api/graphql', { json: { query: '{ myCart { uuid } }' } })).body.data.myCart.uuid
       const r = must(await b.go(`/api/carts/${cart}/checkout`, { json: { cart_id: cart, customer: { email: `${uid()}@example.com` }, shippingAddress: address, billingAddress: address, shippingMethod: method(), shippingProvider: 'core', paymentMethod: 'stripe' } }), 'order').body.data
       ids[app].push(r.uuid); total = Number(r.grand_total)
-      const p = must(await insist(() => b.go('/api/stripe/paymentIntents', { json: { cart_id: cart, order_id: r.uuid } })), 'intent').body.data.clientSecret
+      const i2 = await insist(() => b.go('/api/stripe/paymentIntents', { json: { cart_id: cart, order_id: r.uuid } }))
+      if (!i2.ok) continue // the customer gives up, unpaid
+      const p = i2.body.data.clientSecret
       await pay(p, { returned: () => b.go(`/stripe/return?order_id=${r.uuid}&payment_intent=${p.split('_secret')[0]}`) })
     }
     await settled()
