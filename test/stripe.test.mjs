@@ -27,8 +27,8 @@ test('objects match the published schema, before and after payment', async () =>
   const { c, stripe } = await open()
   try {
     const customer = await stripe.customers.create({ email: 'a@example.com', metadata: { n: '1' } }), product = await stripe.products.create({ name: 'Tea' }), price = await stripe.prices.create({ currency: 'sar', unit_amount: 700, product: product.id })
-    let s = await stripe.checkout.sessions.create({ mode: 'payment', customer: customer.id, success_url: 'http://127.0.0.1/ok', line_items: [line, { price: price.id, quantity: 1 }], payment_intent_data: { metadata: { order_id: '9' } } })
-    assert.equal(s.amount_total, 1700); [customer, product, price, s].forEach(valid)
+    let s = await stripe.checkout.sessions.create({ mode: 'payment', customer: customer.id, success_url: 'http://127.0.0.1/ok', line_items: [line, { price: price.id, quantity: 1 }], shipping_options: [{ shipping_rate_data: { display_name: 'Post', type: 'fixed_amount', fixed_amount: { amount: 200, currency: 'sar' } } }], payment_intent_data: { metadata: { order_id: '9' } } })
+    assert.equal(s.amount_total, 1900); [customer, product, price, s].forEach(valid)
     c.webhookUrl = null; await c.pay(s.id).catch(() => {})
     s = await stripe.checkout.sessions.retrieve(s.id, { expand: ['payment_intent.latest_charge', 'line_items'] })
     assert.equal(s.payment_status, 'paid'); assert.equal(s.payment_intent.metadata.order_id, '9'); assert.equal(s.line_items.data.length, 2)

@@ -36,7 +36,7 @@ const list = x => x ? Object.values(x) : [], yes = x => x === 'true' || x === tr
 const int = (v, name) => { if (!/^\d+$/.test(String(v))) fail(`Invalid integer: ${v}`, name, 'parameter_invalid_integer'); return Number(v) }
 
 const HANDLED = {
-  'checkout.session': 'mode line_items success_url cancel_url return_url ui_mode client_reference_id customer customer_email metadata payment_intent_data expand payment_method_types shipping_address_collection locale submit_type billing_address_collection customer_creation currency expires_at',
+  'checkout.session': 'mode line_items success_url cancel_url return_url ui_mode shipping_options client_reference_id customer customer_email metadata payment_intent_data expand payment_method_types shipping_address_collection locale submit_type billing_address_collection customer_creation currency expires_at',
   payment_intent: 'amount currency customer description metadata confirm capture_method payment_method automatic_payment_methods payment_method_types receipt_email return_url off_session expand setup_future_usage error_on_requires_action use_stripe_sdk statement_descriptor statement_descriptor_suffix shipping',
   'payment_intent.update': 'amount currency customer description metadata payment_method receipt_email expand', 'payment_intent.confirm': 'payment_method return_url expand client_secret off_session receipt_email', 'payment_intent.capture': 'amount_to_capture expand', 'payment_intent.cancel': 'cancellation_reason expand', 'checkout.session.expire': 'expand',
   refund: 'payment_intent charge amount reason metadata expand', customer: 'email name phone description metadata expand', product: 'name description metadata active images expand', price: 'currency unit_amount product product_data metadata nickname active lookup_key expand',
@@ -184,7 +184,7 @@ export class StripeCompany extends Company {
   createSession(p) {
     if ((p.mode ?? 'payment') !== 'payment') this.missing(`checkout mode=${p.mode}`)
     // These change what the customer pays, so ignoring them would make every amount wrong.
-    for (const k of ['discounts', 'shipping_options', 'optional_items']) if (p[k]) this.missing(`checkout ${k}`)
+    for (const k of ['discounts', 'optional_items']) if (p[k]) this.missing(`checkout ${k}`)
     if (yes(p.automatic_tax?.enabled)) this.missing('checkout automatic_tax')
     if (p.payment_intent_data?.transfer_data) this.missing('payment_intent_data.transfer_data')
     const hosted = !p.ui_mode || /^hosted/.test(p.ui_mode)
@@ -197,11 +197,15 @@ export class StripeCompany extends Company {
       return make('item', { description: this.get(price.product).name, currency: price.currency, price, quantity, amount_subtotal: amount, amount_total: amount, created: undefined })
     })
     if (new Set(lines.map(l => l.currency)).size > 1) fail('All line items must use the same currency.', 'line_items')
-    const total = lines.reduce((a, l) => a + l.amount_total, 0), id = newId('checkout.session')
+    // The customer takes the first way of shipping.
+    const ship = list(p.shipping_options)[0]
+    if (ship && !ship.shipping_rate_data?.fixed_amount) this.missing('saved shipping rates')
+    const shipping = ship ? int(ship.shipping_rate_data.fixed_amount.amount, 'shipping_options') : 0
+    const goods = lines.reduce((a, l) => a + l.amount_total, 0), total = goods + shipping, id = newId('checkout.session')
     this.lines.set(id, lines)
     const s = this.put(make('checkout.session', {
-      id, amount_subtotal: total, amount_total: total, currency: lines[0].currency, status: 'open', payment_status: total ? 'unpaid' : 'no_payment_required', mode: 'payment', success_url: p.success_url ?? null, cancel_url: p.cancel_url ?? null, client_reference_id: p.client_reference_id ?? null, customer: p.customer ?? null, customer_email: p.customer_email ?? null, metadata: plain(p.metadata), expires_at: p.expires_at ? int(p.expires_at, 'expires_at') : now() + 86400,
-      ui_mode: p.ui_mode ?? 'hosted_page', url: hosted ? `${this.url}/pay/${id}` : null, client_secret: hosted ? null : id + '_secret_test', custom_text: { after_submit: null, shipping_address: null, submit: null, terms_of_service_acceptance: null }, total_details: { amount_discount: 0, amount_shipping: 0, amount_tax: 0 },
+      id, amount_subtotal: goods, amount_total: total, currency: lines[0].currency, status: 'open', payment_status: total ? 'unpaid' : 'no_payment_required', mode: 'payment', success_url: p.success_url ?? null, cancel_url: p.cancel_url ?? null, client_reference_id: p.client_reference_id ?? null, customer: p.customer ?? null, customer_email: p.customer_email ?? null, metadata: plain(p.metadata), expires_at: p.expires_at ? int(p.expires_at, 'expires_at') : now() + 86400,
+      ui_mode: p.ui_mode ?? 'hosted_page', url: hosted ? `${this.url}/pay/${id}` : null, client_secret: hosted ? null : id + '_secret_test', custom_text: { after_submit: null, shipping_address: null, submit: null, terms_of_service_acceptance: null }, total_details: { amount_discount: 0, amount_shipping: shipping, amount_tax: 0 },
     }))
     s.return_url = p.return_url; if (s.return_url === undefined) delete s.return_url
     this.slow(id, p); this.intentData ??= new Map(); this.intentData.set(id, { ...p.payment_intent_data, askAddress: p.billing_address_collection === 'required' || !!p.shipping_address_collection })
@@ -246,7 +250,7 @@ export class StripeCompany extends Company {
   }
   charge(pi, events) {
     const manual = pi.capture_method === 'manual', method = this.put(make('payment_method', { type: 'card', customer: pi.customer }))
-    const ch = this.put(make('charge', { amount: pi.amount, amount_captured: manual ? 0 : pi.amount, captured: !manual, currency: pi.currency, customer: pi.customer, metadata: { ...pi.metadata }, payment_intent: pi.id, payment_method: method.id }))
+    const ch = this.put(make('charge', { amount: pi.amount, amount_captured: manual ? 0 : pi.amount, captured: !manual, currency: pi.currency, customer: pi.customer, metadata: { ...pi.metadata }, payment_intent: pi.id, payment_method: method.id, ...(pi.shipping && { shipping: pi.shipping }) }))
     Object.assign(pi, { payment_method: method.id, latest_charge: ch.id, status: manual ? 'requires_capture' : 'succeeded', amount_received: manual ? 0 : pi.amount, amount_capturable: manual ? pi.amount : 0 })
     if (manual) events.push(['payment_intent.amount_capturable_updated', pi], ['charge.succeeded', ch])
     else { this.payments.push({ id: ch.id, intent: pi.id, amount: ch.amount_captured }); events.push(['payment_intent.succeeded', pi], ['charge.succeeded', ch]) }
@@ -281,9 +285,10 @@ export class StripeCompany extends Company {
   }
 
   // The customer pays on the hosted page (session URL or ID) or in the page (client secret or PaymentIntent ID), then returns to the shop.
-  async pay(what, { returnUrl, returned } = {}) {
+  async pay(what, { returnUrl, returned, shipping } = {}) {
     const id = String(what).match(/(cs_test_|pi_)[0-9a-f]+/)?.[0]; if (!id) throw new Error(`pay() needs a Checkout Session or PaymentIntent, got: ${what}`)
     const events = []; let back = returnUrl, waiting
+    if (shipping && id.startsWith('pi_')) this.get(id, 'payment_intent').shipping = shipping
     const wait = this.canWait?.has(id) ? this.point('bank payment') : undefined
     if (id.startsWith('pi_') && wait) { const pi = this.get(id, 'payment_intent'); if (pi.status !== 'requires_payment_method') throw new Error(`PaymentIntent is ${pi.status}`); pi.status = 'processing'; waiting = pi; events.push(['payment_intent.processing', pi]) }
     else if (id.startsWith('pi_')) this.confirmIntent({ payment_method: 'pm_card_visa' }, id, events)
