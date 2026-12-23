@@ -1,0 +1,76 @@
+import { spawn, execFile } from 'node:child_process'
+import net from 'node:net'
+import { availableParallelism } from 'node:os'
+import { Company, SECRET, sleep } from './company.mjs'
+import { StripeCompany, API_KEY, WEBHOOK_SECRET } from './stripe.mjs'
+import { judge } from './laws.mjs'
+
+const freePort = () => new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)) }) })
+// npm and other wrappers leave the real server behind on Windows, so end the whole tree there.
+const kill = (c, wrapped) => new Promise(r => {
+  if (c.exitCode !== null || c.pid === undefined) return r()
+  c.once('exit', () => r())
+  if (wrapped && process.platform === 'win32') execFile('taskkill', ['/pid', String(c.pid), '/T', '/F'], () => {})
+  else c.kill('SIGKILL')
+})
+
+// Test values replace whatever keys the developer's own shell holds.
+const stripeEnv = url => ({
+  WHOLECO_STRIPE_URL: url, STRIPE_API_BASE: url, STRIPE_SECRET_KEY: API_KEY, STRIPE_API_KEY: API_KEY, STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
+  NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${new URL('./redirect.mjs', import.meta.url).href}`.trim(),
+})
+
+// One run: fresh company, fresh app, the same customer story, one set of faults.
+export async function run(config, faults = []) {
+  const stripe = config.gateway === 'stripe'
+  const company = await (stripe ? new StripeCompany({ faults, events: config.events, prices: config.prices }) : new Company({ faults })).start(), port = await freePort(), app = `http://127.0.0.1:${port}`
+  company.webhookUrl = app + (config.webhookPath ?? '/webhooks')
+  const [cmd, ...args] = config.command
+  let err = ''
+  const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...config.env?.({ app }) } })
+  child.stderr.on('data', d => err = (err + d).slice(-2000)); child.on('error', e => err = String(e))
+  try {
+    for (let i = 0; ; i++) {
+      try { await fetch(app); break } catch { if (i > 200 || child.exitCode !== null) throw new Error('app did not start: ' + err); await sleep(25) }
+    }
+    const returns = []
+    await config.story({ app, pay: (x, o) => company.pay(x, o), accepted: (ref, amount) => returns.push({ ref: String(ref), amount }), settled: () => company.settled() })
+    await company.settled()
+    if (config.settle) { await config.settle({ app }); await company.settled() }
+    const orders = await config.orders({ app })
+    company.resolve(orders)
+    return { faults, broken: judge(company, orders, returns), options: company.points.flatMap(point => company.kinds(point).map(kind => ({ point, kind }))), log: company.log, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
+  } finally { await kill(child, cmd !== 'node'); await company.stop() }
+}
+
+const pool = async (items, size, fn) => { const out = []; let i = 0; await Promise.all(Array.from({ length: size }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]) } })); return out }
+const lawsOf = r => new Set(r.broken.map(b => b.law))
+// The order number is dropped: the same mistake on two orders is one finding.
+const faultId = f => `${f.point.replace(/#\d+$/, '')} ${f.kind}`
+export const idOf = (law, faults) => `${law}: ${faults.map(faultId).sort().join(' + ')}`
+
+export async function hunt(config, { depth = 1, replays = 5, workers = Math.max(2, Math.min(8, availableParallelism() >> 1)), budget = 400 } = {}) {
+  const base = await run(config)
+  if (base.unsupported.length) return { unsupported: base.unsupported, tried: 1, findings: [], unstable: [] }
+  if (base.broken.length) return { baselineBroken: base.broken, tried: 1, findings: [], unstable: [] }
+  const singles = base.options.map(o => [o])
+  let sets = singles
+  if (depth > 1) sets = [...singles, ...singles.flatMap((a, i) => singles.slice(i + 1).filter(b => b[0].point !== a[0].point).map(b => [...a, ...b]))]
+  const skipped = Math.max(0, sets.length - budget); sets = sets.slice(0, budget)
+  const results = await pool(sets, workers, f => run(config, f))
+  const found = new Map(), partial = new Set()
+  for (const r of results) {
+   // A run that needed something we do not simulate proves nothing either way.
+   if (r.unsupported.length) { r.unsupported.forEach(u => partial.add(u)); continue }
+   for (const law of lawsOf(r)) {
+    // Shrink: a pair counts only if neither half breaks the same law alone.
+    if (r.faults.length > 1 && r.faults.some(f => found.has(idOf(law, [f])))) continue
+    if (found.has(idOf(law, r.faults))) continue
+    found.set(idOf(law, r.faults), { id: idOf(law, r.faults), law, faults: r.faults, example: r.broken.find(b => b.law === law), log: r.log })
+   }
+  }
+  const all = [...found.values()]
+  for (const f of all) f.replayed = (await pool(Array(replays).fill(f.faults), workers, x => run(config, x))).filter(r => lawsOf(r).has(f.law)).length + '/' + replays
+  const stable = f => f.replayed === `${replays}/${replays}`
+  return { tried: sets.length + 1, skipped, partial: [...partial], ignored: base.ignored, findings: all.filter(stable), unstable: all.filter(f => !stable(f)) }
+}

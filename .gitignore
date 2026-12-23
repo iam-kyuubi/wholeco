@@ -1,0 +1,5 @@
+node_modules/
+/bad*.json
+/good*.json
+/report*.html
+*.log

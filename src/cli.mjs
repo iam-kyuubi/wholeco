@@ -1,0 +1,39 @@
+#!/usr/bin/env node
+import { readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+import { hunt, run } from './hunt.mjs'
+import { agentRun } from './agent.mjs'
+import { html, markdown, compare, cause, detail, isRare } from './report.mjs'
+import { LAWS } from './laws.mjs'
+const HELP = `wholeco hunt    [--config f] [--depth 2] [--out r.json]    find failures in your app
+wholeco replay  <number> --from r.json [--config f]        repeat one failure
+wholeco report  --from r.json [--lang ar] [--out r.html]   report for a client
+wholeco check   --base base.json --from r.json             pull request check
+wholeco agent   -- <command>                               let an agent run the company`
+const { values: v, positionals: [cmd, ...rest] } = parseArgs({ allowPositionals: true, options: { config: { type: 'string', default: 'wholeco.config.mjs' }, depth: { type: 'string', default: '1' }, out: { type: 'string' }, from: { type: 'string' }, base: { type: 'string' }, lang: { type: 'string', default: 'en' } } })
+if (v.depth !== '1' && v.depth !== '2') { console.error('--depth is 1 or 2'); process.exit(2) }
+const json = f => JSON.parse(readFileSync(f, 'utf8')), config = async () => (await import(pathToFileURL(resolve(v.config)))).default
+const need = (...ks) => { for (const k of ks) if (!v[k]) { console.error(`Missing --${k}\n\n${HELP}`); process.exit(2) } }
+if (cmd === 'hunt') {
+  const c = await config(), r = await hunt(c, { depth: Number(v.depth) })
+  if (v.out) writeFileSync(v.out, JSON.stringify({ name: c.name, ...r }, null, 1))
+  if (r.unsupported) { console.error('Not tested. The app uses parts of Stripe that are not simulated yet:', r.unsupported); process.exit(2) }
+  if (r.baselineBroken) { console.error('Laws are broken with no failures injected. Check the config or the app:', r.baselineBroken); process.exit(2) }
+  console.log(`${r.tried} runs, ${r.findings.length} ways to lose money${r.skipped ? `, ${r.skipped} combinations skipped` : ''}\n`)
+  r.findings.forEach((f, i) => console.log(`${i + 1}  ${LAWS[f.law]}\n   ${detail(f)}\n   ${cause(f)}   (${f.replayed})${isRare(f) ? '\n   Rare: Stripe-style retries normally deliver it later' : ''}\n`))
+  if (r.partial?.length) console.log('Some runs were dropped because they used parts that are not simulated:', r.partial)
+  if (r.ignored?.length) console.log('Accepted but not simulated:', r.ignored.join(', '))
+  if (r.unstable.length) console.log(`${r.unstable.length} more did not repeat every time; see the JSON output.`)
+  process.exitCode = r.findings.length ? 1 : 0
+} else if (cmd === 'replay') {
+  need('from'); const f = json(v.from).findings[rest[0] - 1]; if (!f) { console.error('No such finding'); process.exit(2) }
+  const r = await run(await config(), f.faults); console.log(r.log, r.broken); process.exitCode = r.broken.some(b => b.law === f.law) ? 1 : 0
+} else if (cmd === 'report') {
+  need('from'); const r = json(v.from), out = v.out ?? 'report.html'; writeFileSync(out, html(r, r.name, v.lang)); console.log(out)
+} else if (cmd === 'check') {
+  need('base', 'from'); const d = compare(json(v.base), json(v.from)); console.log(markdown(d)); process.exitCode = d.added.length ? 1 : 0
+} else if (cmd === 'agent' && rest.length) {
+  const r = await agentRun(rest); console.log(r.passed ? 'PASSED' : 'FAILED', r.broken); process.exitCode = r.passed ? 0 : 1
+} else { console.log(HELP); process.exitCode = cmd ? 2 : 0 }

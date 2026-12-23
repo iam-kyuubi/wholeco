@@ -1,0 +1,38 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import config from '../examples/wholeco.config.mjs'
+import { hunt, run } from '../src/hunt.mjs'
+import { agentRun } from '../src/agent.mjs'
+import { compare, markdown, html } from '../src/report.mjs'
+import { judge, LAWS } from '../src/laws.mjs'
+const as = async (fragile, fn) => { if (fragile) process.env.FRAGILE = '1'; else delete process.env.FRAGILE; try { return await fn() } finally { delete process.env.FRAGILE } }
+let bad, good
+test('fragile shop: known mistakes are found', async () => {
+  bad = await as(true, () => hunt(config))
+  const ids = bad.findings.map(f => f.id)
+  assert.equal(ids.length, 4, ids.join('\n'))
+  for (const id of ['paid_order_is_live: webhook payment.captured early', 'paid_order_is_live: webhook payment.captured drop', 'charged_once: request payment lost_reply', 'return_refunded_once: request refund lost_reply']) assert.ok(ids.includes(id), id + '\n' + ids.join('\n'))
+})
+test('sturdy shop: no false alarms', async () => {
+  good = await as(false, () => hunt(config))
+  assert.equal(good.baselineBroken, undefined); assert.deepEqual([good.findings, good.unstable, good.skipped], [[], [], 0])
+})
+test('pull request door reports only what is new', () => {
+  assert.equal(compare(good, bad).added.length, bad.findings.length); assert.equal(compare(bad, bad).added.length, 0)
+  assert.match(markdown(compare(bad, good)), /Fixed by this change/)
+})
+test('client report covers every finding in both languages and escapes names', () => {
+  for (const l of ['en', 'ar']) { const h = html(bad, '<script>', l); assert.equal(h.split('<section>').length - 1, bad.findings.length); assert.ok(!h.includes('undefined') && !h.includes('<script>')) }
+})
+test('agent door: graded on final state', async () => {
+  const a = n => agentRun(['node', fileURLToPath(new URL(`../examples/agent-${n}.mjs`, import.meta.url))])
+  const naive = await a('naive'); assert.equal(naive.passed, false); assert.equal(naive.broken[0].law, 'return_refunded_once')
+  assert.equal((await a('careful')).passed, true)
+})
+test('a broken app is an error, not a pass', async () => { await assert.rejects(run({ ...config, command: ['node', 'missing.mjs'] }), /did not start/) })
+test('every law can fire', () => {
+  const co = (payments, refunds = []) => ({ payments, refunded: id => refunds.filter(r => r[0] === id).reduce((a, r) => a + r[1], 0) }), p = (id = 'a') => ({ id, order_ref: '1', amount: 100 }), o = (status = 'paid') => [{ ref: '1', total: 100, status }], ret = [{ ref: '1', amount: 40 }]
+  const fired = [judge(co([p()]), o('cancelled')), judge(co([p(), p('b')]), o()), judge(co([p()], [['a', 80]]), o('returned'), ret), judge(co([p()]), o(), ret), judge(co([]), o()), judge(co([p()]), [{ ...o()[0], fulfilled: 2 }])].flat().map(b => b.law)
+  assert.deepEqual(new Set(fired), new Set(Object.keys(LAWS)))
+})
