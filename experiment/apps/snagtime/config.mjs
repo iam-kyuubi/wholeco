@@ -27,6 +27,8 @@ export default {
     }
     await settled()
     if (!ids[app][1]) return
+    // Its page confirms the booking cookie before it offers to cancel.
+    await b.go(`/api/bookings/${ids[app][1]}/manage-session`, { method: 'PATCH', headers })
     const r = await insist(() => b.go(`/api/bookings/${ids[app][1]}`, { method: 'DELETE', body: '{}', headers: { ...headers, 'content-type': 'application/json' } }))
     if ([400, 401, 403, 404, 422].includes(r.status)) throw new Error('cancel refused: ' + JSON.stringify(r.body) + ' cookies: ' + Object.keys(b.jar))
     if (r.ok) accepted(ids[app][1], 14900)
