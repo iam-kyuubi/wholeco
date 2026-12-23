@@ -9,7 +9,9 @@ const wrap = original => function (a, b, c) {
   const opts = url ? (typeof b === 'object' && b ? b : {}) : a, cb = [b, c].find(x => typeof x === 'function')
   if (!hit(url?.hostname ?? opts.hostname ?? opts.host)) return original.apply(this, arguments)
   const path = url ? url.pathname + url.search : opts.path
-  return http.request({ method: opts.method, headers: opts.headers, timeout: opts.timeout, signal: opts.signal, path, host: target.hostname, port: target.port }, cb)
+  const req = http.request({ method: opts.method, headers: opts.headers, timeout: opts.timeout, signal: opts.signal, path, host: target.hostname, port: target.port }, cb)
+  // Older Stripe libraries send nothing until the secure handshake is done, so announce it on this plain connection.
+  return req.once('socket', socket => socket.once('connect', () => socket.emit('secureConnect')))
 }
 https.request = wrap(https.request)
 https.get = function (...args) { const r = https.request(...args); r.end(); return r }

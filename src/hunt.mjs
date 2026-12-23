@@ -27,8 +27,8 @@ export async function run(config, faults = []) {
   company.webhookUrl = app + (config.webhookPath ?? '/webhooks')
   const [cmd, ...args] = config.command
   let err = ''
-  const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...config.env?.({ app }) } })
-  child.stderr.on('data', d => err = (err + d).slice(-6000)); child.on('error', e => err = String(e))
+  const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, stdio: ['ignore', config.keepStderr ? 'pipe' : 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...config.env?.({ app }) } })
+  child.stdout?.on('data', d => err = (err + d).slice(-6000)); child.stderr.on('data', d => err = (err + d).slice(-6000)); child.on('error', e => err = String(e))
   try {
     for (let i = 0; ; i++) {
       try { await fetch(app + (config.health ?? '/')); break } catch { if (i > (config.startSeconds ?? 5) * 40 || child.exitCode !== null) throw new Error('app did not start: ' + err); await sleep(25) }
@@ -40,6 +40,7 @@ export async function run(config, faults = []) {
     const orders = await config.orders({ app })
     company.resolve(orders)
     return { orders, faults, broken: judge(company, orders, returns), options: company.points.flatMap(point => company.kinds(point).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
+  } catch (e) { if (config.keepStderr) e.app = err; throw e
   } finally { await kill(child, cmd !== 'node'); await company.stop() }
 }
 
