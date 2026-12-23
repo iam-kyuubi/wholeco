@@ -7,10 +7,11 @@ import { judge } from './laws.mjs'
 
 const freePort = () => new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)) }) })
 // npm and other wrappers leave the real server behind on Windows, so end the whole tree there.
-const kill = (c, wrapped) => new Promise(r => {
+const kill = (c, wrapped, group) => new Promise(r => {
   if (c.exitCode !== null || c.pid === undefined) return r()
   c.once('exit', () => r())
   if (wrapped && process.platform === 'win32') execFile('taskkill', ['/pid', String(c.pid), '/T', '/F'], () => {})
+  else if (group && process.platform !== 'win32') process.kill(-c.pid, 'SIGKILL')
   else c.kill('SIGKILL')
 })
 
@@ -20,6 +21,7 @@ const stripeEnv = url => ({
   NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${new URL('./redirect.mjs', import.meta.url).href}`.trim(),
 })
 
+// `helpers: true` is for apps that start their own background processes, which must end with them.
 // One run: fresh company, fresh app, the same customer story, one set of faults.
 export async function run(config, faults = []) {
   const stripe = config.gateway === 'stripe'
@@ -27,7 +29,7 @@ export async function run(config, faults = []) {
   company.webhookUrl = app + (config.webhookPath ?? '/webhooks')
   const [cmd, ...args] = config.command
   let err = ''
-  const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, stdio: ['ignore', config.keepStderr ? 'pipe' : 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...config.env?.({ app }) } })
+  const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, detached: !!config.helpers && process.platform !== 'win32', stdio: ['ignore', config.keepStderr ? 'pipe' : 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...config.env?.({ app }) } })
   child.stdout?.on('data', d => err = (err + d).slice(-6000)); child.stderr.on('data', d => err = (err + d).slice(-6000)); child.on('error', e => err = String(e))
   try {
     for (let i = 0; ; i++) {
@@ -41,7 +43,7 @@ export async function run(config, faults = []) {
     company.resolve(orders)
     return { orders, faults, broken: judge(company, orders, returns), options: company.points.flatMap(point => company.kinds(point).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
   } catch (e) { if (config.keepStderr) e.app = err; throw e
-  } finally { await kill(child, cmd !== 'node'); await company.stop() }
+  } finally { await kill(child, cmd !== 'node', config.helpers); await company.stop() }
 }
 
 const pool = async (items, size, fn) => { const out = []; let i = 0; await Promise.all(Array.from({ length: size }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]) } })); return out }
