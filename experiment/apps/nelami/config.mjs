@@ -1,7 +1,7 @@
 import { APP, Browser, insist, jwt, mongo } from '../../help.mjs'
 const DIR = 'backend', users = {}
 export default {
-  name: 'nelami', gateway: 'stripe', cwd: `${APP}/${DIR}`, command: ['node', 'server.js'], health: '/health', webhookPath: '/api/v1/payment/stripe/webhook',
+  name: 'nelami', gateway: 'stripe', cwd: `${APP}/${DIR}`, command: ['node', 'server.js'], workers: 1, health: '/health', webhookPath: '/api/v1/payment/stripe/webhook',
   events: ['checkout.session.completed'],
   env: ({ app }) => ({ NODE_ENV: 'production', DB_URI: 'mongodb://127.0.0.1:27017/app', JWT_SECRET: 'secret', FRONTEND_URL: app, STRIPE_WEBHOOK_SECRET_PROD: 'whsec_wholeco_test', CLOUDINARY_NAME: 'x', CLOUDINARY_API_KEY: 'x', CLOUDINARY_API_SECRET: 'x' }),
   notTried: { last_item: 'a package does not run out', cancels_first: 'there is no order to cancel', edits_cart: 'there is no cart', refunds: 'the app cannot refund' },

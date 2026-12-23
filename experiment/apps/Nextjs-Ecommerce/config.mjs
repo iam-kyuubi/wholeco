@@ -12,7 +12,7 @@ export default {
     for (let i = 0; i < 2; i++) {
       const b = new Browser(app), cart = uid(), email = `${uid()}@example.com`; mails[app].push(email); b.jar['cart-session'] = cart
       await sql(`insert into carts(id,"sessionId","updatedAt") values('${cart}','${cart}',now()); insert into cart_items(id,"cartId","productId",quantity,"updatedAt") values('${cart}','${cart}','${p}',1,now())`)
-      const r = await insist(() => b.go('/api/door', { form: { items: JSON.stringify([{ productId: p, quantity: 1, price: 100 }]), shippingAddress: JSON.stringify(address), customerInfo: JSON.stringify({ email, firstName: 'A', lastName: 'B' }), shippingMethod: 'standard' } }))
+      const r = await insist(() => b.go('/api/door', { form: { items: JSON.stringify([{ productId: p, quantity: 1, price: 100 }]), shippingAddress: JSON.stringify(address), billingAddress: JSON.stringify(address), customerInfo: JSON.stringify({ email, firstName: 'A', lastName: 'B' }), shippingMethod: 'standard' } }))
       if (!r.ok) continue // the customer gives up, unpaid
       if (!i && edits) await sql(`update cart_items set quantity=2 where id='${cart}'`)
       const finish = () => pay(r.body.url, { returned: () => b.go(`/api/stripe/confirm?session_id=${r.body.sessionId}&orderId=${new URL(r.body.url).searchParams.get('orderId') ?? 'x'}`) })
