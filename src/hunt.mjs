@@ -28,10 +28,10 @@ export async function run(config, faults = []) {
   const [cmd, ...args] = config.command
   let err = ''
   const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...config.env?.({ app }) } })
-  child.stderr.on('data', d => err = (err + d).slice(-2000)); child.on('error', e => err = String(e))
+  child.stderr.on('data', d => err = (err + d).slice(-6000)); child.on('error', e => err = String(e))
   try {
     for (let i = 0; ; i++) {
-      try { await fetch(app); break } catch { if (i > 200 || child.exitCode !== null) throw new Error('app did not start: ' + err); await sleep(25) }
+      try { await fetch(app + (config.health ?? '/')); break } catch { if (i > (config.startSeconds ?? 5) * 40 || child.exitCode !== null) throw new Error('app did not start: ' + err); await sleep(25) }
     }
     const returns = []
     await config.story({ app, pay: (x, o) => company.pay(x, o), accepted: (ref, amount) => returns.push({ ref: String(ref), amount }), settled: () => company.settled() })
@@ -39,7 +39,7 @@ export async function run(config, faults = []) {
     if (config.settle) { await config.settle({ app }); await company.settled() }
     const orders = await config.orders({ app })
     company.resolve(orders)
-    return { faults, broken: judge(company, orders, returns), options: company.points.flatMap(point => company.kinds(point).map(kind => ({ point, kind }))), log: company.log, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
+    return { orders, faults, broken: judge(company, orders, returns), options: company.points.flatMap(point => company.kinds(point).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
   } finally { await kill(child, cmd !== 'node'); await company.stop() }
 }
 
@@ -51,8 +51,8 @@ export const idOf = (law, faults) => `${law}: ${faults.map(faultId).sort().join(
 
 export async function hunt(config, { depth = 1, replays = 5, workers = Math.max(2, Math.min(8, availableParallelism() >> 1)), budget = 400 } = {}) {
   const base = await run(config)
-  if (base.unsupported.length) return { unsupported: base.unsupported, tried: 1, findings: [], unstable: [] }
-  if (base.broken.length) return { baselineBroken: base.broken, tried: 1, findings: [], unstable: [] }
+  if (base.unsupported.length) return { unsupported: base.unsupported, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
+  if (base.broken.length) return { baselineBroken: base.broken, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
   const singles = base.options.map(o => [o])
   let sets = singles
   if (depth > 1) sets = [...singles, ...singles.flatMap((a, i) => singles.slice(i + 1).filter(b => b[0].point !== a[0].point).map(b => [...a, ...b]))]
@@ -72,5 +72,5 @@ export async function hunt(config, { depth = 1, replays = 5, workers = Math.max(
   const all = [...found.values()]
   for (const f of all) f.replayed = (await pool(Array(replays).fill(f.faults), workers, x => run(config, x))).filter(r => lawsOf(r).has(f.law)).length + '/' + replays
   const stable = f => f.replayed === `${replays}/${replays}`
-  return { tried: sets.length + 1, skipped, partial: [...partial], ignored: base.ignored, findings: all.filter(stable), unstable: all.filter(f => !stable(f)) }
+  return { tried: sets.length + 1, skipped, partial: [...partial], ignored: base.ignored, baseline: { log: base.log, stderr: base.stderr, orders: base.orders }, findings: all.filter(stable), unstable: all.filter(f => !stable(f)) }
 }

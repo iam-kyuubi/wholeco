@@ -20,3 +20,5 @@
 **Continue only if:** 3 or more projects show a loss that repeats 5 out of 5 times, at least half of the losses are missed by webhook-chaos and SandPay, fewer than 1 in 5 findings are false, and most projects take under 30 minutes to set up.
 
 Being on this list says nothing about a project's quality. Results are encrypted, and maintainers hear first.
+
+**What counts (also fixed before the first run):** findings caused only by an event that never arrives (`drop`) are reported but not counted, because Stripe retries for up to three days. Findings that need the same event delivered twice at the same instant (`duplicate`) are listed apart from those where it is simply delivered again later (`repeat`). Every finding is read against the project's source before it counts as real.

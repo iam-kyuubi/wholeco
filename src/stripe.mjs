@@ -35,7 +35,7 @@ const list = x => x ? Object.values(x) : [], yes = x => x === 'true' || x === tr
 const int = (v, name) => { if (!/^\d+$/.test(String(v))) fail(`Invalid integer: ${v}`, name, 'parameter_invalid_integer'); return Number(v) }
 
 const HANDLED = {
-  'checkout.session': 'mode line_items success_url cancel_url return_url ui_mode client_reference_id customer customer_email metadata payment_intent_data expand payment_method_types locale submit_type billing_address_collection customer_creation currency expires_at',
+  'checkout.session': 'mode line_items success_url cancel_url return_url ui_mode client_reference_id customer customer_email metadata payment_intent_data expand payment_method_types shipping_address_collection locale submit_type billing_address_collection customer_creation currency expires_at',
   payment_intent: 'amount currency customer description metadata confirm capture_method payment_method automatic_payment_methods payment_method_types receipt_email return_url off_session expand setup_future_usage error_on_requires_action use_stripe_sdk statement_descriptor statement_descriptor_suffix shipping',
   'payment_intent.update': 'amount currency customer description metadata payment_method receipt_email expand', 'payment_intent.confirm': 'payment_method return_url expand client_secret off_session receipt_email', 'payment_intent.capture': 'amount_to_capture expand', 'payment_intent.cancel': 'cancellation_reason expand', 'checkout.session.expire': 'expand',
   refund: 'payment_intent charge amount reason metadata expand', customer: 'email name phone description metadata expand', product: 'name description metadata active images expand', price: 'currency unit_amount product product_data metadata nickname active lookup_key expand',
@@ -49,8 +49,8 @@ const LISTS = { '/v1/checkout/sessions': ['checkout.session', ['payment_intent',
 const GETS = [/^\/v1\/(?:checkout\/sessions|payment_intents|refunds|charges|customers|products|prices|events|payment_methods)\/([^/]+)$/]
 const KINDS = {
   request: ['lost_reply', 'lost_request', 'error_500', 'offline'],
-  webhook: ['early', 'duplicate', 'late', 'drop'],
-  hook: ['race', 'duplicate', 'late', 'drop'],
+  webhook: ['early', 'duplicate', 'repeat', 'late', 'drop'],
+  hook: ['race', 'duplicate', 'repeat', 'late', 'drop'],
   customer: ['closed_tab', 'refresh'],
 }
 
@@ -200,7 +200,7 @@ export class StripeCompany extends Company {
       ui_mode: p.ui_mode ?? 'hosted_page', url: hosted ? `${this.url}/pay/${id}` : null, client_secret: hosted ? null : id + '_secret_test', custom_text: { after_submit: null, shipping_address: null, submit: null, terms_of_service_acceptance: null }, total_details: { amount_discount: 0, amount_shipping: 0, amount_tax: 0 },
     }))
     s.return_url = p.return_url; if (s.return_url === undefined) delete s.return_url
-    this.intentData ??= new Map(); this.intentData.set(id, p.payment_intent_data ?? {})
+    this.intentData ??= new Map(); this.intentData.set(id, { ...p.payment_intent_data, askAddress: p.billing_address_collection === 'required' || !!p.shipping_address_collection })
     return s
   }
   expireSession(p, id, events) {
@@ -282,6 +282,8 @@ export class StripeCompany extends Company {
         const pi = this.createIntent({ amount: s.amount_total, currency: s.currency, customer: s.customer ?? undefined, metadata: d.metadata, description: d.description, capture_method: d.capture_method }, null, [])
         this.charge(pi, events); s.payment_intent = pi.id; s.payment_status = pi.status === 'succeeded' ? 'paid' : 'unpaid'
       }
+      const address = d.askAddress && { city: 'Riyadh', country: 'SA', line1: '1 Test Street', line2: null, postal_code: '11564', state: null }
+      s.customer_details = { address: address || { city: null, country: null, line1: null, line2: null, postal_code: null, state: null }, email: s.customer_email ?? 'customer@example.com', name: 'Test Customer', phone: null, tax_exempt: 'none', tax_ids: [], business_name: null, individual_name: null }
       s.status = 'complete'; s.url = null; events.push(['checkout.session.completed', s])
       back = (s.success_url ?? s.return_url)?.replaceAll('{CHECKOUT_SESSION_ID}', id)
     }

@@ -1,0 +1,38 @@
+name: experiment
+on:
+  workflow_dispatch:
+    inputs:
+      apps: { description: JSON list, required: true }
+permissions:
+  contents: read
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { app: "${{ fromJSON(inputs.apps) }}" } }
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/app
+      TARGET_DIR: ${{ github.workspace }}/target
+    services:
+      postgres: { image: "postgres:17", env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: app }, ports: ["5432:5432"], options: "--health-cmd pg_isready --health-interval 5s --health-retries 10" }
+      redis: { image: "redis:7", ports: ["6379:6379"] }
+      mongo: { image: "mongo:7", ports: ["27017:27017"] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Fetch the project at its fixed commit
+        run: |
+          line=$(grep -hoE "[A-Za-z0-9._-]+/${{ matrix.app }} \| [0-9a-f]{40}" experiment/TARGETS.md)
+          git init -q target && cd target && git fetch -q --depth 1 "https://github.com/${line%% |*}" "${line##*| }" && git checkout -q FETCH_HEAD
+      - name: Set up
+        run: mkdir -p out && cd target && date +%s > ../out/start && (bash -e ../experiment/apps/${{ matrix.app }}/setup.sh > ../out/setup.log 2>&1; echo $? > ../out/setup.code; date +%s > ../out/end) || true
+      - name: Hunt
+        timeout-minutes: 18
+        run: node experiment/run.mjs ${{ matrix.app }}
+      - if: always()
+        run: bash experiment/seal.sh out sealed
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.app }}", path: sealed, retention-days: 7 }
