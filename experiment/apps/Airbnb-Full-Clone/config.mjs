@@ -8,7 +8,7 @@ export default {
   name: 'Airbnb-Full-Clone', gateway: 'stripe', cwd: `${APP}/apps/api-gateway`, command: ['node', '--import', FENCE, 'dist/main.js'], health: '/api/properties', webhookPath: '/api/payments/webhook',
   events: ['payment_intent.succeeded', 'charge.refunded'],
   env: ({ app }) => { copyFileSync(`${APP}/../out/base.db`, file(app)); return { HARD_PORT: '3001', DATABASE_URL: `file:${file(app)}`, JWT_SECRET: 'secret' } },
-  async story({ app, pay, accepted, settled }) {
+  async story({ app, does, pay, accepted, settled }) {
     ids[app] = [uid(), uid()]; const now = Date.now()
     db(app, d => {
       for (const u of ['guest', 'host']) d.prepare('insert into users(id,email,password,name,updatedAt) values(?,?,?,?,?)').run(u, u, 'x', u, now)
@@ -20,7 +20,9 @@ export default {
       const { ok, body } = await insist(() => b.go('/api/payments/create-intent', { json: { bookingId }, headers: auth('guest') }))
       if (!ok) { pays.push(null); continue } // the guest gives up, unpaid
       pays.push(body.payment.id)
+      const again = bookingId === ids[app][0] && does('two_tabs') && await b.go('/api/payments/create-intent', { json: { bookingId }, headers: auth('guest') })
       await pay(body.clientSecret, { returned: () => b.go('/api/payments/confirm', { json: { bookingId, paymentIntentId: body.paymentIntentId }, headers: auth('guest') }) })
+      if (again?.ok) await pay(again.body.clientSecret, { returned: () => b.go('/api/payments/confirm', { json: { bookingId, paymentIntentId: again.body.paymentIntentId }, headers: auth('guest') }) })
     }
     await settled()
     if (!pays[1]) return

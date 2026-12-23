@@ -6,7 +6,7 @@ export default {
   name: 'evershop', gateway: 'stripe', cwd: APP, command: ['node', './packages/evershop/dist/bin/start/index.js'], helpers: true, health: '/cart', webhookPath: '/api/stripe/webhook', workers: 2,
   events: ['payment_intent.succeeded', 'payment_intent.payment_failed', 'payment_intent.canceled', 'charge.refunded'],
   env: () => ({ NODE_ENV: 'production', DB_HOST: '127.0.0.1', DB_PORT: '5432', DB_USER: 'postgres', DB_PASSWORD: 'postgres', DB_NAME: 'app', DB_SSLMODE: 'disable', DB_POOL_MAX: '8' }),
-  async story({ app, pay, accepted, settled }) {
+  async story({ app, does, pay, accepted, settled }) {
     ids[app] = []
     let total
     for (let i = 0; i < 2; i++) {
@@ -17,8 +17,8 @@ export default {
       ids[app].push(r.uuid); total = Number(r.grand_total)
       const i2 = await insist(() => b.go('/api/stripe/paymentIntents', { json: { cart_id: cart, order_id: r.uuid } }))
       if (!i2.ok) continue // the customer gives up, unpaid
-      const p = i2.body.data.clientSecret
-      await pay(p, { returned: () => b.go(`/stripe/return?order_id=${r.uuid}&payment_intent=${p.split('_secret')[0]}`) })
+      const again = !i && does('two_tabs') && await b.go('/api/stripe/paymentIntents', { json: { cart_id: cart, order_id: r.uuid } })
+      for (const p of new Set([i2.body.data.clientSecret, ...(again?.ok ? [again.body.data.clientSecret] : [])])) await pay(p, { returned: () => b.go(`/stripe/return?order_id=${r.uuid}&payment_intent=${p.split('_secret')[0]}`) })
     }
     await settled()
     const admin = new Browser(app); must(await admin.go('/admin/user/login', { json: { email: 'admin@example.com', password: 'Admin-pass-123' } }), 'login')

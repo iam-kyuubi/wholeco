@@ -22,6 +22,7 @@ const stripeEnv = url => ({
 })
 
 // `helpers: true` is for apps that start their own background processes, which must end with them.
+const ACT = /^customer (?!return#)(\w+)#/
 // One run: fresh company, fresh app, the same customer story, one set of faults.
 export async function run(config, faults = []) {
   const stripe = config.gateway === 'stripe'
@@ -37,12 +38,13 @@ export async function run(config, faults = []) {
       try { await fetch(app + (config.health ?? '/')); break } catch { if (i > (config.startSeconds ?? 5) * 40 || child.exitCode !== null) throw new Error('app did not start: ' + err); await sleep(25) }
     }
     const returns = []
-    await config.story({ app, pay: (x, o) => company.pay(x, o), accepted: (ref, amount) => returns.push({ ref: String(ref), amount }), settled: () => company.settled() })
+    // `does('two_tabs')` marks something a customer may do. It is false in the plain run, and the hunt then tries it.
+    await config.story({ app, does: act => company.point(`customer ${act}`) === act, pay: (x, o) => company.pay(x, o), accepted: (ref, amount) => returns.push({ ref: String(ref), amount }), settled: () => company.settled() })
     await company.settled()
     if (config.settle) { await config.settle({ app }); await company.settled() }
     const orders = await config.orders({ app })
     company.resolve(orders)
-    return { orders, paid: company.payments.length, faults, broken: judge(company, orders, returns), options: company.points.flatMap(point => company.kinds(point).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
+    return { orders, paid: company.payments.length, faults, broken: judge(company, orders, returns), options: company.points.flatMap(point => (ACT.exec(point)?.slice(1) ?? company.kinds(point)).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
   } catch (e) { if (config.keepStderr) e.app = err; throw e
   } finally { await kill(child, cmd !== 'node', config.helpers); await company.stop() }
 }

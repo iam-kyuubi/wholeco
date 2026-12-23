@@ -7,14 +7,17 @@ export default {
   name: 'ecommerce-platform', gateway: 'stripe', cwd: APP + '/src/server', command: ['node', 'dist/server.js'], webhookPath: '/api/v1/webhook',
   events: ['checkout.session.completed'],
   env: ({ app }) => ({ ...dummy, NODE_ENV: 'production', ACCESS_TOKEN_SECRET: secret, REFRESH_TOKEN_SECRET: secret, CLIENT_URL_PROD: app, REDIS_URL: 'redis://127.0.0.1:6379', GOOGLE_CALLBACK_URL_PROD: app, FACEBOOK_CALLBACK_URL_PROD: app, TWITTER_CALLBACK_URL_PROD: app }),
-  async story({ app, pay, settled }) {
+  async story({ app, does, pay, settled }) {
     buyers[app] = []
     for (let i = 0; i < 2; i++) {
       const u = uid(), b = new Browser(app); buyers[app].push(u); b.jar.accessToken = token(u)
       await sql(`insert into "User"(id,email,name,"updatedAt") values('${u}','${u}@example.com','A',now()); insert into "Cart"(id,"userId","updatedAt") values('${u}','${u}',now()); insert into "CartItem"(id,"cartId","variantId",quantity,"updatedAt") values('${u}','${u}','v',1,now())`)
       const r = await insist(() => b.go('/api/v1/checkout', { method: 'POST' }))
       if (!r.ok) continue // the customer gives up, unpaid
-      await pay(r.body.sessionId ?? r.body.data.sessionId)
+      const id = x => x.body.sessionId ?? x.body.data.sessionId
+      const again = !i && does('two_tabs') && await b.go('/api/v1/checkout', { method: 'POST' })
+      if (!i && does('edits_cart')) must(await b.go('/api/v1/cart', { json: { variantId: 'v', quantity: 1 } }), 'cart')
+      await pay(id(r)); if (again?.ok) await pay(id(again))
     }
     await settled()
   },

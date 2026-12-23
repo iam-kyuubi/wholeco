@@ -23,6 +23,11 @@ test('cancelling an unpaid order owes nothing', () => {
   assert.deepEqual(judge(c, o, [{ ref: '1', amount: 5 }]), [])
   assert.deepEqual(judge({ ...c, payments: [{ id: 'p', order_ref: '1', amount: 5 }] }, o, [{ ref: '1', amount: 5 }]).map(b => b.law), ['paid_order_is_live', 'return_is_refunded'])
 })
+test('what a customer may do is off in the plain run, then offered as a fault', async () => {
+  const seen = [], c = { ...config, story: x => { seen.push(x.does('two_tabs')); return config.story(x) } }
+  const plain = await as(false, () => run(c)), act = plain.options.filter(o => o.kind === 'two_tabs')
+  assert.deepEqual(act, [{ point: 'customer two_tabs#1', kind: 'two_tabs' }]); await as(false, () => run(c, act)); assert.deepEqual(seen, [false, true])
+})
 test('a story where nobody buys is not an all-clear', async () => {
   assert.equal((await as(false, () => hunt({ ...config, story: async () => {} }))).nothingBought, true)
 })

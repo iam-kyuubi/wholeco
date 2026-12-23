@@ -8,13 +8,14 @@ export default {
   name: 'tessera', gateway: 'stripe', cwd: APP, command: ['node', '.next/standalone/server.js'], health: '/api/gtc', webhookPath: '/api/webhook/stripe', workers: 2,
   events: ['charge.succeeded'],
   env: ({ app }) => ({ NODE_ENV: 'production', HOSTNAME: '127.0.0.1', EMAIL_PROVIDER: '', EMAIL_HOST: '127.0.0.1', EMAIL_PORT: '2525', EMAIL_USER: 'x', EMAIL_PASS: 'x', EMAIL_SENDER: 'shop@example.com', NEXTAUTH_SECRET: 'x', NEXTAUTH_URL: app + '/api/admin/auth', NEXT_PUBLIC_SHOP_DOMAIN: app, NOTIFICATION_SECRET: 'x' }),
-  async story({ app, pay, settled }) {
+  async story({ app, does, pay, settled }) {
     const b = new Browser(app); ids[app] = [uid(), uid()]
     for (const id of ids[app]) {
       await sql(`insert into "User"(id,"firstName","lastName",email,address,zip,city,"countryCode","regionCode") values('${id}','A','B','a@example.com','a','1','c','DE','BE'); insert into "Order"(id,"userId","paymentType","eventDateId",shipping,locale,"idempotencyKey","cancellationSecret","invoiceNumber") values('${id}','${id}','creditcard',1,'{"type":"download","data":null}','en','${id}','s',1); insert into "Ticket"(id,"orderId","categoryId",amount,"firstName","lastName") values('${id}','${id}',1,1,'A','B')`)
-      const r = await insist(() => b.go('/api/payment_intent/stripe', { json: { order: { orderId: id, tickets: [{ categoryId: 1, amount: 1 }] } } }))
-      if (!r.ok) continue // the customer gives up, unpaid
-      await pay(r.body.client_secret)
+      const open = () => insist(() => b.go('/api/payment_intent/stripe', { json: { order: { orderId: id, tickets: [{ categoryId: 1, amount: 1 }] } } }))
+      const tabs = [await open()]; if (id === ids[app][0] && does('two_tabs')) tabs.push(await open())
+      const secrets = new Set(tabs.filter(r => r.ok).map(r => r.body.client_secret)) // the same payment cannot be paid twice
+      for (const s of secrets) await pay(s)
     }
     await settled()
   },
