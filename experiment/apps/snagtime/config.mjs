@@ -21,7 +21,8 @@ export default {
       const r = await insist(ask), { d } = r
       if (d?.bookingId) ids[app].push(d.bookingId)
       if (!r.ok) continue // the customer gives up, unpaid
-      await pay(d.checkoutUrl)
+      // The build fixed its own address, so go back to the same page at the address of this run.
+      await pay(d.checkoutUrl, { returned: () => b.go(`/book/paid-strategy-session/confirmation?booking=${d.bookingId}&payment=success`) })
     }
     await settled()
     if (!ids[app][1]) return
