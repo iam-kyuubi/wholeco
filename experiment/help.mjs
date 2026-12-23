@@ -34,3 +34,6 @@ export const mailbox = (port = 2525) => net.createServer(c => { let data = false
 // Signs in to an app that uses NextAuth with an email and a password.
 export const nextAuth = async (b, fields, provider = 'credentials') => { const { csrfToken } = (await b.go('/api/auth/csrf')).body; const r = await b.go(`/api/auth/callback/${provider}`, { form: { ...fields, csrfToken, json: 'true' } }); if (!Object.keys(b.jar).some(k => k.includes('session-token'))) throw new Error(`sign-in failed: ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`) }
 export const NEXT = ['node', 'node_modules/next/dist/bin/next', 'start']
+// Signs in to an app that uses Auth.js 5 with its own signed cookie, without passing through a mail or social login.
+import { pathToFileURL } from 'node:url'
+export const authJs = async (b, claims, secret, dir = '.', name = 'authjs.session-token') => { const { encode } = await import(pathToFileURL(`${APP}/${dir}/node_modules/@auth/core/jwt.js`).href); b.jar[name] = await encode({ token: claims, secret, salt: name, maxAge: 86400 }) }

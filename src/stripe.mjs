@@ -36,7 +36,7 @@ const list = x => x ? Object.values(x) : [], yes = x => x === 'true' || x === tr
 const int = (v, name) => { if (!/^\d+$/.test(String(v))) fail(`Invalid integer: ${v}`, name, 'parameter_invalid_integer'); return Number(v) }
 
 const HANDLED = {
-  'checkout.session': 'mode line_items success_url cancel_url return_url ui_mode shipping_options client_reference_id customer customer_email metadata payment_intent_data expand payment_method_types shipping_address_collection locale submit_type billing_address_collection customer_creation currency expires_at',
+  'checkout.session': 'mode line_items success_url cancel_url return_url ui_mode shipping_options client_reference_id customer customer_email metadata payment_intent_data expand payment_method_types shipping_address_collection locale submit_type automatic_tax billing_address_collection customer_creation currency expires_at',
   payment_intent: 'amount currency customer description metadata confirm capture_method payment_method automatic_payment_methods payment_method_types receipt_email return_url off_session expand setup_future_usage error_on_requires_action use_stripe_sdk statement_descriptor statement_descriptor_suffix shipping',
   'payment_intent.update': 'amount currency customer description metadata payment_method receipt_email expand', 'payment_intent.confirm': 'payment_method return_url expand client_secret off_session receipt_email', 'payment_intent.capture': 'amount_to_capture expand', 'payment_intent.cancel': 'cancellation_reason expand', 'checkout.session.expire': 'expand',
   refund: 'payment_intent charge amount reason metadata expand', customer: 'email name phone description metadata expand', product: 'name description metadata active images expand', price: 'currency unit_amount product product_data metadata nickname active lookup_key expand',
@@ -185,7 +185,6 @@ export class StripeCompany extends Company {
     if ((p.mode ?? 'payment') !== 'payment') this.missing(`checkout mode=${p.mode}`)
     // These change what the customer pays, so ignoring them would make every amount wrong.
     for (const k of ['discounts', 'optional_items']) if (p[k]) this.missing(`checkout ${k}`)
-    if (yes(p.automatic_tax?.enabled)) this.missing('checkout automatic_tax')
     if (p.payment_intent_data?.transfer_data) this.missing('payment_intent_data.transfer_data')
     const hosted = !p.ui_mode || /^hosted/.test(p.ui_mode)
     if (hosted && !p.success_url) fail('Missing required param: success_url.', 'success_url', 'parameter_missing')
@@ -197,6 +196,7 @@ export class StripeCompany extends Company {
       return make('item', { description: this.get(price.product).name, currency: price.currency, price, quantity, amount_subtotal: amount, amount_total: amount, created: undefined })
     })
     if (new Set(lines.map(l => l.currency)).size > 1) fail('All line items must use the same currency.', 'line_items')
+    // Tax is worked out as zero, which is what Stripe does for a shop with no tax registration.
     // The customer takes the first way of shipping.
     const ship = list(p.shipping_options)[0]
     if (ship && !ship.shipping_rate_data?.fixed_amount) this.missing('saved shipping rates')
@@ -205,6 +205,7 @@ export class StripeCompany extends Company {
     this.lines.set(id, lines)
     const s = this.put(make('checkout.session', {
       id, amount_subtotal: goods, amount_total: total, currency: lines[0].currency, status: 'open', payment_status: total ? 'unpaid' : 'no_payment_required', mode: 'payment', success_url: p.success_url ?? null, cancel_url: p.cancel_url ?? null, client_reference_id: p.client_reference_id ?? null, customer: p.customer ?? null, customer_email: p.customer_email ?? null, metadata: plain(p.metadata), expires_at: p.expires_at ? int(p.expires_at, 'expires_at') : now() + 86400,
+      ...(yes(p.automatic_tax?.enabled) && { automatic_tax: { enabled: true, liability: null, provider: 'stripe', status: 'requires_location_inputs' } }),
       ui_mode: p.ui_mode ?? 'hosted_page', url: hosted ? `${this.url}/pay/${id}` : null, client_secret: hosted ? null : id + '_secret_test', custom_text: { after_submit: null, shipping_address: null, submit: null, terms_of_service_acceptance: null }, total_details: { amount_discount: 0, amount_shipping: shipping, amount_tax: 0 },
     }))
     s.return_url = p.return_url; if (s.return_url === undefined) delete s.return_url
