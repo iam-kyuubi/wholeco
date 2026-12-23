@@ -9,7 +9,8 @@ export default {
   events: ['checkout.session.completed', 'checkout.session.expired', 'refund.created', 'refund.updated', 'refund.failed'],
   env: ({ app }) => { copyFileSync(`${APP}/../out/base.db`, file(app)); return { NODE_ENV: 'development', NEXT_TELEMETRY_DISABLED: '1', DATABASE_PROVIDER: 'sqlite', DATABASE_URL: `file:${file(app)}`, DEMO_MODE: 'true', AUTH_SECRET: S + S, BOOKING_CAPABILITY_KEY_ID: 'booking-capability-v1', BOOKING_CAPABILITY_SECRET: S + S + 'x', EMAIL_TOKEN_SECRET: S + S + 'y', TOKEN_ENCRYPTION_KEY: S.repeat(4), NEXT_PUBLIC_APP_URL: app, CALENDAR_PROVIDER: 'local', EMAIL_PROVIDER: 'local', PAYMENTS_PROVIDER: 'stripe', OUTBOX_WORKER_ENABLED: 'true', OUTBOX_POLL_INTERVAL_MS: '1000' } },
   async story({ app, pay, accepted, settled }) {
-    const b = new Browser(app), slug = '/api/public/paid-strategy-session', headers = { origin: app }; ids[app] = []
+    const b = new Browser(app), slug = '/api/public/paid-strategy-session', headers = { origin: 'http://127.0.0.1:3000' }; ids[app] = []
+    // It only accepts changes from the address its build fixed.
     // Development mode compiles a route on first use, so visit them once first.
     await fetch(app + '/api/webhooks/stripe', { method: 'POST', body: '{}' }); await b.go('/api/bookings/none', { method: 'DELETE', headers, body: '{}' })
     const type = must(await b.go(slug), 'event').body, event = type.data ?? type
@@ -29,7 +30,17 @@ export default {
     const r = await insist(() => b.go(`/api/bookings/${ids[app][1]}`, { method: 'DELETE', body: '{}', headers: { ...headers, 'content-type': 'application/json' } }))
     if (r.ok) accepted(ids[app][1], 14900)
   },
-  // Its own background worker finishes refunds, so give it time to run.
-  settle: () => new Promise(r => setTimeout(r, 4000)),
+  // Its own background worker finishes refunds and waits minutes between tries. Let that time pass at once.
+  settle: async ({ app }) => {
+    for (let i = 0; i < 8; i++) {
+      await new Promise(r => setTimeout(r, 1500))
+      const d = new DatabaseSync(file(app))
+      try {
+        d.exec('pragma busy_timeout = 5000')
+        if (!d.prepare("select count(*) n from IntegrationOutbox where kind = 'STRIPE_REFUND' and status in ('PENDING', 'RETRY', 'PROCESSING')").get().n) return
+        d.exec("update IntegrationOutbox set nextAttemptAt = 0 where status = 'RETRY'")
+      } finally { d.close() }
+    }
+  },
   orders: ({ app }) => { const d = new DatabaseSync(file(app)); try { return d.prepare('select id, status, priceCents, refundStatus from Booking').all().map(o => ({ ref: o.id, total: o.priceCents, status: o.status === 'CONFIRMED' ? 'paid' : o.status === 'CANCELLED' ? (o.refundStatus === 'REFUNDED' ? 'returned' : 'cancelled') : 'pending' })) } finally { d.close() } },
 }
