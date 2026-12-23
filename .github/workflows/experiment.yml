@@ -20,8 +20,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
+      - id: node
+        run: echo "v=$(cat experiment/apps/${{ matrix.app }}/node 2>/dev/null || echo 22)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        with: { node-version: "${{ steps.node.outputs.v }}" }
       - name: Fetch the project at its fixed commit
         run: |
           line=$(grep -hoE "[A-Za-z0-9._-]+/${{ matrix.app }} \| [0-9a-f]{40}" experiment/TARGETS.md)

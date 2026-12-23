@@ -102,7 +102,8 @@ export class StripeCompany extends Company {
     const save = (status, body) => { body = structuredClone(body); if (key) this.saved.set(key, { path, raw, status, body }); return body }
     if (kind === 'error_500') return send(500, save(500, { error: { type: 'api_error', message: 'An unknown error occurred' } }), { 'stripe-should-retry': 'false' })
     for (const name of Object.keys(p)) {
-      if (!SHAPES.params[op].includes(name)) fail(`Received unknown parameter: ${name}`, name, 'parameter_unknown')
+      // The newest API version dropped this one, but apps pinned to an older version still send it.
+      if (!SHAPES.params[op].includes(name) && name !== 'payment_method_types') fail(`Received unknown parameter: ${name}`, name, 'parameter_unknown')
       if (!HANDLED[op].split(' ').includes(name)) this.ignored.add(`${op}.${name}`)
     }
     const events = []; let status = 200, body
@@ -271,7 +272,7 @@ export class StripeCompany extends Company {
   }
 
   // The customer pays on the hosted page (session URL or ID) or in the page (client secret or PaymentIntent ID), then returns to the shop.
-  async pay(what, { returnUrl } = {}) {
+  async pay(what, { returnUrl, returned } = {}) {
     const id = String(what).match(/(cs_test_|pi_)[0-9a-f]+/)?.[0]; if (!id) throw new Error(`pay() needs a Checkout Session or PaymentIntent, got: ${what}`)
     const events = []; let back = returnUrl
     if (id.startsWith('pi_')) this.confirmIntent({ payment_method: 'pm_card_visa' }, id, events)
@@ -288,10 +289,10 @@ export class StripeCompany extends Company {
       back = (s.success_url ?? s.return_url)?.replaceAll('{CHECKOUT_SESSION_ID}', id)
     }
     const { during, after } = await this.emit(events, 'hook')
-    if (!back) { await Promise.all(during.map(f => f())); after.forEach(f => f()); return }
+    if (!back && !returned) { await Promise.all(during.map(f => f())); after.forEach(f => f()); return }
     // Only the app under test may be visited, never an outside address.
-    if (new URL(back).origin !== new URL(this.webhookUrl).origin) throw new Error(`Return address is outside the app: ${new URL(back).origin}. Point the app's base URL at the "app" address in your config.`)
-    const kind = this.point('customer return'), visit = () => fetch(back).then(r => r.arrayBuffer())
+    if (!returned && new URL(back).origin !== new URL(this.webhookUrl).origin) throw new Error(`Return address is outside the app: ${new URL(back).origin}. Point the app's base URL at the "app" address in your config.`)
+    const kind = this.point('customer return'), visit = returned ?? (() => fetch(back).then(r => r.arrayBuffer()))
     await Promise.all([...during.map(f => f()), ...(kind === 'closed_tab' ? [] : kind === 'refresh' ? [visit(), visit()] : [visit()])])
     after.forEach(f => f())
   }

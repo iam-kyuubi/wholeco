@@ -15,7 +15,14 @@
 | 9 | Saif-Mohammed1/modern-shop-platform | 90328857db774a8d4fcee9afd282fbf59c2da772 |
 | 10 | body-emad1223/ecommerce-platform | e0611a5d924e410f0bba40422eeb4a4e22c89d29 |
 
-**Reserves, in order:** GhersonSA/Airbnb-Full-Clone (a0c6d3604d44f770498063e5dd242aa2819bfe57), mbpictures/tessera (055e941e4b12c1ed9f71487f2d11fbf745fd9ff6). A reserve is used only when a project cannot be set up, and that is reported.
+**Reserves, in order.** A reserve is used only when a project cannot be set up, and that is reported.
+
+| # | Project | Commit |
+|---|---|---|
+| R1 | GhersonSA/Airbnb-Full-Clone | a0c6d3604d44f770498063e5dd242aa2819bfe57 |
+| R2 | mbpictures/tessera | 055e941e4b12c1ed9f71487f2d11fbf745fd9ff6 |
+
+Used so far: R1 for number 5 (no purchase could be completed in our setup), R2 for number 9 (needs hosted services we do not have accounts for).
 
 **Continue only if:** 3 or more projects show a loss that repeats 5 out of 5 times, at least half of the losses are missed by webhook-chaos and SandPay, fewer than 1 in 5 findings are false, and most projects take under 30 minutes to set up.
 

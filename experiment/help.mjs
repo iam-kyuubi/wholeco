@@ -17,3 +17,7 @@ export class Browser { // keeps cookies, like a customer's browser
 // A person who gets an error tries once more.
 export const insist = async f => { const r = await f(); return r.ok ? r : f() }
 export const must = (r, what) => { if (!r.ok) throw new Error(`${what} failed: ${r.status} ${JSON.stringify(r.body).slice(0, 400)}`); return r }
+import { createHmac } from 'node:crypto'
+const b64 = x => Buffer.from(JSON.stringify(x)).toString('base64url')
+export const jwt = (body, secret) => { const h = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ iat: 1.7e9, exp: 4e9, ...body })}`; return `${h}.${createHmac('sha256', secret).update(h).digest('base64url')}` }
+export const FENCE = new URL('./fence.mjs', import.meta.url).href

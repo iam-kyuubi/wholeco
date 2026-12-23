@@ -5,7 +5,7 @@ const name = process.argv[2], started = Date.now(), out = {}
 mkdirSync('out', { recursive: true })
 try {
   const config = { keepStderr: true, startSeconds: 60, ...(await import(`./apps/${name}/config.mjs`)).default }
-  Object.assign(out, { name, single: await hunt(config, { workers: 3 }) })
+  Object.assign(out, { name, single: await hunt(config, { workers: config.workers ?? 3 }) })
 } catch (e) { out.error = String(e.stack ?? e); out.app = e.app }
 out.seconds = Math.round((Date.now() - started) / 1000)
 writeFileSync('out/result.json', JSON.stringify(out, null, 1))
