@@ -27,5 +27,5 @@ export default {
   },
   // Courses are handed over by a background worker, so give it time to finish.
   async settle({ app }) { for (let i = 0; i < 25 && +(await sql(`select count(*) from payment_orders where tenant_member_id in (${list(app)}) and status='PAID' and metadata->>'fulfilled' is distinct from 'true'`)); i++) await wait(200) },
-  orders: async ({ app }) => (await rows(`select m.id, exists(select 1 from enrollments e where e.tenant_member_id=m.id and e.status='ACTIVE') has from tenant_members m where m.id in (${list(app)})`)).map(o => ({ ref: o.id, total: 4900, status: o.has ? 'paid' : 'pending' })),
+  orders: async ({ app }) => (await rows(`select m.id, (select json_agg(p.gateway_order_id) from payment_orders p where p.tenant_member_id=m.id) pays, exists(select 1 from enrollments e where e.tenant_member_id=m.id and e.status='ACTIVE') has from tenant_members m where m.id in (${list(app)})`)).map(o => ({ ref: o.id, payment: o.pays ?? [], total: 4900, status: o.has ? 'paid' : 'pending' })),
 }

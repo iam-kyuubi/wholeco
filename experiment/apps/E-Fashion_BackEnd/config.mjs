@@ -22,6 +22,8 @@ export default {
     }
     await settled()
   },
+  // The app answers the event first and makes the order after, so give it a moment.
+  settle: () => new Promise(r => setTimeout(r, 500)),
   // An order does not say which payment made it, so a customer's orders are counted against the one thing they bought.
   orders: async ({ app }) => { const all = await (await mongo()).db.collection('orders').find({ user: { $in: users[app] } }).toArray(); return users[app].map(u => { const mine = all.filter(o => String(o.user) === String(u)); return { ref: String(u), total: 10300, status: mine.length ? 'paid' : 'pending', fulfilled: mine.length } }) },
 }

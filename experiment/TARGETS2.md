@@ -39,4 +39,6 @@ The first round ([TARGETS.md](TARGETS.md)) missed its bar: 2 of 10 projects show
 - `two_tabs`, `edits_cart`, `cancels_first`, `last_item`: counted only if the project's own pages let a customer get there.
 - Every finding is read against the source before it counts as real. A finding caused by our config or simulator is false.
 
+**Changed during the round:** project 8 could not be set up safely, so R1 took its place and 8 counts as over the time limit. Every project is now checked for hidden code before anything in it runs.
+
 Being on this list says nothing about a project's quality. Results are encrypted, and maintainers hear first.

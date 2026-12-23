@@ -28,6 +28,7 @@ export async function run(config, faults = []) {
   const stripe = config.gateway === 'stripe'
   const company = await (stripe ? new StripeCompany({ faults, events: config.events, prices: config.prices }) : new Company({ faults })).start(), port = await freePort(), app = `http://127.0.0.1:${port}`
   company.webhookUrl = app + (config.webhookPath ?? '/webhooks')
+  config.meet?.(company)
   const [cmd, ...args] = config.command
   let err = '', extra
   try { extra = config.env?.({ app }) } catch (e) { await company.stop(); throw e }

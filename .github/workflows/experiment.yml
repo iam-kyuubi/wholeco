@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       apps: { description: JSON list, required: true }
+      chaos: { description: Run webhook-chaos instead of the hunt, type: boolean, default: false }
       pairs: { description: Also try two faults at once, type: boolean, default: false }
 permissions:
   contents: read
@@ -29,12 +30,20 @@ jobs:
         run: |
           line=$(grep -hoE "[A-Za-z0-9._-]+/${{ matrix.app }} \| [0-9a-f]{40}" experiment/TARGETS*.md)
           git init -q target && cd target && git fetch -q --depth 1 "https://github.com/${line%% |*}" "${line##*| }" && git checkout -q FETCH_HEAD
+      # Code pushed far to the right, out of sight in an editor, is how malware hides in config files. Refuse to run it.
+      - name: Refuse hidden code
+        run: |
+          mkdir -p out
+          if grep -rPlI --exclude-dir=.git --include=*.{js,cjs,mjs,jsx,ts,mts,tsx,json,sh} '[ \t]{200,}\S' target > out/hidden.txt; then echo stopped; exit 1; fi
       - name: Set up
         run: mkdir -p out && cd target && date +%s > ../out/start && (bash -e ../experiment/apps/${{ matrix.app }}/setup.sh > ../out/setup.log 2>&1; echo $? > ../out/setup.code; date +%s > ../out/end) || true
       - name: Hunt
         timeout-minutes: 18
         env: { PAIRS: "${{ inputs.pairs && '1' || '' }}" }
-        run: node experiment/run.mjs ${{ matrix.app }}
+        run: |
+          if [ "${{ inputs.chaos }}" != true ]; then node experiment/run.mjs ${{ matrix.app }}; exit; fi
+          git init -q chaos && cd chaos && git fetch -q --depth 1 https://github.com/sebbers/webhook-chaos c05b47efcaec9a3913ff005644aa0bccc055761e && git checkout -q FETCH_HEAD
+          npm ci --ignore-scripts --silent && npm run -s build && cd .. && node experiment/chaos.mjs ${{ matrix.app }}
       - if: always()
         run: bash experiment/seal.sh out sealed
       - if: always()

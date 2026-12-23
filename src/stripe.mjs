@@ -338,7 +338,7 @@ export class StripeCompany extends Company {
     for (const p of this.payments) {
       const pi = this.get(p.intent), s = this.all('checkout.session').find(s => s.payment_intent === pi.id)
       const ids = [p.id, pi.id, s?.id].filter(Boolean), refs = [s?.client_reference_id, ...Object.values(s?.metadata ?? {}), ...Object.values(pi.metadata ?? {})].filter(Boolean).map(String)
-      const order = orders.find(o => o.payment && ids.includes(o.payment)) ?? orders.find(o => refs.includes(String(o.ref)))
+      const order = orders.find(o => o.payment && [].concat(o.payment).some(x => ids.includes(x))) ?? orders.find(o => refs.includes(String(o.ref)))
       p.order_ref = order ? String(order.ref) : refs[0] ?? pi.id
     }
   }
