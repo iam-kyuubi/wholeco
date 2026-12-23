@@ -52,11 +52,11 @@ const lawsOf = r => new Set(r.broken.map(b => b.law))
 const faultId = f => `${f.point.replace(/#\d+$/, '')} ${f.kind}`
 export const idOf = (law, faults) => `${law}: ${faults.map(faultId).sort().join(' + ')}`
 
-export async function hunt(config, { depth = 1, replays = 5, workers = Math.max(2, Math.min(8, availableParallelism() >> 1)), budget = 400 } = {}) {
+export async function hunt(config, { depth = 1, replays = 5, workers = Math.max(2, Math.min(8, availableParallelism() >> 1)), budget = 400, skip = [] } = {}) {
   const base = await run(config)
   if (base.unsupported.length) return { unsupported: base.unsupported, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
   if (base.broken.length) return { baselineBroken: base.broken, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
-  const singles = base.options.map(o => [o])
+  const singles = base.options.filter(o => !skip.includes(o.kind)).map(o => [o])
   let sets = singles
   if (depth > 1) sets = [...singles, ...singles.flatMap((a, i) => singles.slice(i + 1).filter(b => b[0].point !== a[0].point).map(b => [...a, ...b]))]
   const skipped = Math.max(0, sets.length - budget); sets = sets.slice(0, budget)

@@ -2,6 +2,8 @@ export MONGODB_URL=mongodb://127.0.0.1:27017/app PAYLOAD_SECRET=x STRIPE_SECRET_
 npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 # At this commit its database adapter needs a newer Payload than the one it pins, and does not start. Use the adapter made for its version.
 npm install --no-save --legacy-peer-deps @payloadcms/db-mongodb@1.7.5
+# Its settings file leaves the site's own address for the owner to fill in.
+echo 'module.exports.images.remotePatterns[1].hostname = "example.com"' >> next.config.js
 npm run build:payload
 # The type check fails at this commit, and still writes the server.
 npm run build:server || true

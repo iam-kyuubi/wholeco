@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       apps: { description: JSON list, required: true }
+      pairs: { description: Also try two faults at once, type: boolean, default: false }
 permissions:
   contents: read
 jobs:
@@ -32,6 +33,7 @@ jobs:
         run: mkdir -p out && cd target && date +%s > ../out/start && (bash -e ../experiment/apps/${{ matrix.app }}/setup.sh > ../out/setup.log 2>&1; echo $? > ../out/setup.code; date +%s > ../out/end) || true
       - name: Hunt
         timeout-minutes: 18
+        env: { PAIRS: "${{ inputs.pairs && '1' || '' }}" }
         run: node experiment/run.mjs ${{ matrix.app }}
       - if: always()
         run: bash experiment/seal.sh out sealed
