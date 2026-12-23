@@ -8,7 +8,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - run: bash experiment/survey.sh
+      - run: python3 -I experiment/survey2.py experiment/candidates2.txt
       - run: bash experiment/seal.sh out sealed
       - uses: actions/upload-artifact@v4
         with: { name: survey, path: sealed, retention-days: 3 }
