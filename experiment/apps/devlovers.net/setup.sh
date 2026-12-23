@@ -1,5 +1,5 @@
 cd frontend
-export NEXT_TELEMETRY_DISABLED=1 APP_ENV=local DATABASE_URL_LOCAL="$DATABASE_URL" AUTH_SECRET=0123456789abcdef0123456789abcdef
+export GMAIL_USER=x@example.com GMAIL_APP_PASSWORD=x EMAIL_FROM=x@example.com NEXT_TELEMETRY_DISABLED=1 APP_ENV=local DATABASE_URL_LOCAL="$DATABASE_URL" AUTH_SECRET=0123456789abcdef0123456789abcdef
 npm ci || npm install --legacy-peer-deps
 npx drizzle-kit migrate
 export -n DATABASE_URL; DB="$DATABASE_URL"; unset DATABASE_URL

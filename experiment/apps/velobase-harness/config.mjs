@@ -7,10 +7,11 @@ export default {
   events: ['payment_intent.succeeded', 'payment_intent.payment_failed', 'checkout.session.completed', 'checkout.session.expired', 'charge.succeeded', 'charge.refunded'],
   env: ({ app }) => ({ NODE_ENV: 'production', AUTH_SECRET: S, AUTH_URL: app, APP_URL: app, COOKIE_SECURE: 'false', SKIP_ENV_VALIDATION: 'true', REDIS_HOST: '127.0.0.1', REDIS_PORT: '6379', NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: 'pk_test_x', OTEL_ENABLED: 'false' }),
   async story({ app, pay, settled }) {
-    const n = next++; who[app] = `u${n + 1}`
-    const b = new Browser(app); b.jar['next-auth.session-token'] = JSON.parse(readFileSync(APP + '/wholeco-cookies.json', 'utf8'))[n]
-    const call = async (path, json) => { const r = await b.go('/api/trpc/' + path, { json: { json }, headers: { origin: app } }); return { ...r, d: r.body.result?.data?.json } }
-    for (let i = 0; i < 2; i++) {
+    who[app] = []
+    const cookies = JSON.parse(readFileSync(APP + '/wholeco-cookies.json', 'utf8'))
+    const visit = b => async (path, json) => { const r = await b.go('/api/trpc/' + path, { json: { json }, headers: { origin: app } }); return { ...r, d: r.body.result?.data?.json } }
+    for (let i = 0; i < 2; i++) { // two customers
+      const n = next++, b = new Browser(app), call = visit(b); who[app].push(`u${n + 1}`); b.jar['next-auth.session-token'] = cookies[n]
       const { d } = must(await insist(() => call('order.checkout', { productId: 'pack', successUrl: app + '/payment/success', cancelUrl: app + '/' })), 'checkout')
       if (!d?.url) throw new Error('no checkout url: ' + JSON.stringify(d))
       // Its success page asks the server to confirm the payment.
@@ -18,5 +19,5 @@ export default {
     }
     await settled()
   },
-  orders: async ({ app }) => (await rows(`select o.id, o.amount, o.status, p.status pay from orders o left join payments p on p.order_id=o.id where o.user_id='${who[app]}'`)).map(o => ({ ref: o.id, total: o.amount, status: o.status === 'FULFILLED' ? 'fulfilled' : o.pay === 'REFUNDED' ? 'returned' : o.pay === 'SUCCEEDED' ? 'paid' : 'pending' })),
+  orders: async ({ app }) => (await rows(`select o.id, o.amount, o.status, p.status pay from orders o left join payments p on p.order_id=o.id where o.user_id in (${who[app].map(u => `'${u}'`)})`)).map(o => ({ ref: o.id, total: o.amount, status: o.status === 'FULFILLED' ? 'fulfilled' : o.pay === 'REFUNDED' ? 'returned' : o.pay === 'SUCCEEDED' ? 'paid' : 'pending' })),
 }

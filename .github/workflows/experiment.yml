@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   hunt:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy: { fail-fast: false, matrix: { app: "${{ fromJSON(inputs.apps) }}" } }
     env:
