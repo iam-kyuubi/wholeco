@@ -100,6 +100,7 @@ export class Company {
   }
   kinds(point) { return KINDS[point.split(' ')[0]] }
   resolve() {}
+  async afterStory() {}
   async settled(timeout = 5000) {
     const end = Date.now() + timeout
     while (this.busy) { if (Date.now() > end) throw new Error('webhooks did not settle'); await sleep(5) }

@@ -35,21 +35,33 @@ export async function run(config, faults = []) {
   child.stdout?.on('data', d => err = (err + d).slice(-6000)); child.stderr.on('data', d => err = (err + d).slice(-6000)); child.on('error', e => err = String(e))
   try {
     for (let i = 0; ; i++) {
-      try { await fetch(app + (config.health ?? '/')); break } catch { if (i > (config.startSeconds ?? 5) * 40 || child.exitCode !== null) throw new Error('app did not start: ' + err); await sleep(25) }
+      try { await fetch(app + (config.health ?? '/')); break } catch { if (i > (config.startSeconds ?? 20) * 40 || child.exitCode !== null) throw new Error('app did not start: ' + err); await sleep(25) }
     }
-    const returns = []
+    const returns = []; let units
     // `does('two_tabs')` marks something a customer may do. It is false in the plain run, and the hunt then tries it.
-    await config.story({ app, does: act => company.point(`customer ${act}`) === act, pay: (x, o) => company.pay(x, o), accepted: (ref, amount) => returns.push({ ref: String(ref), amount }), settled: () => company.settled() })
-    await company.settled()
+    await config.story({ app, does: act => company.point(`customer ${act}`) === act, pay: (x, o) => company.pay(x, o), accepted: (ref, amount) => returns.push({ ref: String(ref), amount }), stock: n => units = n, settled: () => company.settled() })
+    await company.settled(); await company.afterStory(); await company.settled()
     if (config.settle) { await config.settle({ app }); await company.settled() }
     const orders = await config.orders({ app })
     company.resolve(orders)
-    return { orders, paid: company.payments.length, faults, broken: judge(company, orders, returns), options: company.points.flatMap(point => (ACT.exec(point)?.slice(1) ?? company.kinds(point)).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
+    return { orders, paid: company.payments.length, refunds: company.refunds.length, faults, broken: judge(company, orders, returns, units), options: company.points.flatMap(point => (ACT.exec(point)?.slice(1) ?? company.kinds(point)).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
   } catch (e) { if (config.keepStderr) e.app = err; throw e
   } finally { await kill(child, cmd !== 'node', config.helpers); await company.stop() }
 }
 
 const pool = async (items, size, fn) => { const out = []; let i = 0; await Promise.all(Array.from({ length: size }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]) } })); return out }
+// What this story reached and what it did not, so a clean result never hides an untested part.
+const PEOPLE = ['two_tabs', 'edits_cart', 'cancels_first', 'last_item']
+export function coverage(base, config) {
+  const seen = new Set(base.options.map(o => o.kind)), tried = [], missed = []
+  const add = (ok, what, why) => ok ? tried.push(what) : missed.push({ what, why: config.notTried?.[what] ?? why })
+  add(base.options.some(o => o.point.startsWith('request ')), 'broken_requests', 'the app made no write to the gateway')
+  add(base.options.some(o => /^(web)?hook /.test(o.point)), 'broken_events', 'the app was sent no event')
+  add(base.refunds > 0, 'refunds', 'the story asks for no refund')
+  for (const act of PEOPLE) add(seen.has(act), act, 'the story does not offer it')
+  if (config.gateway === 'stripe') { add(seen.has('delayed_ok'), 'delayed_payment', 'the app takes instant payment methods only'); add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund') }
+  return { tried, missed }
+}
 const lawsOf = r => new Set(r.broken.map(b => b.law))
 // The order number is dropped: the same mistake on two orders is one finding.
 const faultId = f => `${f.point.replace(/#\d+$/, '')} ${f.kind}`
@@ -80,5 +92,5 @@ export async function hunt(config, { depth = 1, replays = 5, workers = Math.max(
   const all = [...found.values()]
   for (const f of all) f.replayed = (await pool(Array(replays).fill(f.faults), workers, x => run(config, x))).filter(r => lawsOf(r).has(f.law)).length + '/' + replays
   const stable = f => f.replayed === `${replays}/${replays}`
-  return { tried: sets.length + 1, skipped, partial: [...partial], ignored: base.ignored, baseline: { log: base.log, stderr: base.stderr, orders: base.orders }, findings: all.filter(stable), unstable: all.filter(f => !stable(f)) }
+  return { tried: sets.length + 1, skipped, partial: [...partial], coverage: coverage(base, config), ignored: base.ignored, baseline: { log: base.log, stderr: base.stderr, orders: base.orders }, findings: all.filter(stable), unstable: all.filter(f => !stable(f)) }
 }

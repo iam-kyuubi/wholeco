@@ -28,7 +28,9 @@ http.createServer(async (q, s) => {
     if (url.pathname === '/success') { await fulfil(url.searchParams.get('session')); return end(200) }
     if (url.pathname === '/webhooks') {
       let event; try { event = stripe.webhooks.constructEvent(raw, q.headers['stripe-signature'], STRIPE_WEBHOOK_SECRET) } catch { return end(400) }
-      if (event.type === 'checkout.session.completed') await fulfil(event.data.object.id)
+      if (/^checkout\.session\.(completed|async_payment_succeeded)$/.test(event.type)) await fulfil(event.data.object.id)
+      const o = event.type === 'charge.refunded' && event.data.object.refunded && [...orders.values()].find(o => o.intent === event.data.object.payment_intent)
+      if (o && !FRAGILE) o.status = 'returned'
       return end(200)
     }
     if (url.pathname === '/return') {

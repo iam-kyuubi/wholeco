@@ -7,13 +7,20 @@ export const LAWS = {
   return_is_refunded: 'An accepted return gives the money back',
   fulfilled_once: 'An order is never delivered twice',
   live_order_is_paid: 'An order is never marked paid without a payment',
+  never_oversold: 'Nothing is sold twice when only one is left',
+  refund_is_recorded: 'An order refunded in full does not stay ready to deliver',
 }
-export function judge(company, orders, returns = []) {
+export function judge(company, orders, returns = [], units) {
   const broken = [], add = (law, order, detail) => broken.push({ law, order, detail })
   const refs = new Set([...company.payments.map(p => p.order_ref), ...orders.map(o => String(o.ref))])
+  if (units !== undefined) {
+    const sold = orders.filter(o => LIVE.has(o.status) && o.status !== 'returned' && company.payments.some(p => p.order_ref === String(o.ref) && !company.refunded(p.id)))
+    if (sold.length > units) add('never_oversold', String(sold.at(-1).ref), { sold: sold.length, units })
+  }
   for (const ref of refs) {
     const order = orders.find(o => String(o.ref) === ref), pays = company.payments.filter(p => p.order_ref === ref)
     const captured = pays.reduce((a, p) => a + p.amount, 0), refunded = pays.reduce((a, p) => a + company.refunded(p.id), 0)
+    const outside = pays.some(p => company.outside?.has(p.id))
     const live = order && LIVE.has(order.status)
     if (captured > refunded && !live) add('paid_order_is_live', ref, { held: captured - refunded, order: order?.status ?? 'missing' })
     if (order && captured - refunded > order.total) add('charged_once', ref, { captured, total: order.total })
@@ -24,7 +31,8 @@ export function judge(company, orders, returns = []) {
     // Refunding a duplicate capture or a dead order is a repair, so only judge returns on a single live capture.
     // The person who asked may have seen an error while the shop went on to record the refund correctly. That is not a loss.
     const known = Math.max(due, order?.refunded ?? 0, order?.status === 'returned' && (company.refunds ?? []).filter(r => pays.some(p => p.id === r.payment_id)).length === 1 ? refunded : 0)
-    if (live && pays.length === 1 && refunded > known) add('return_refunded_once', ref, { due, refunded })
+    if (outside && live && order.status !== 'returned' && refunded >= captured && !(order.refunded >= captured)) add('refund_is_recorded', ref, { order: order.status, refunded })
+    if (live && !outside && pays.length === 1 && refunded > known) add('return_refunded_once', ref, { due, refunded })
     if (due > refunded) add('return_is_refunded', ref, { due, refunded })
   }
   return broken

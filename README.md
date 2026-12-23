@@ -9,19 +9,33 @@ Finds the ways your payment integration loses money. It runs your app against a 
 | Plugin maintainer | `wholeco check --base main.json --from pr.json` |
 | Agent team | `wholeco agent -- node my-agent.mjs` |
 
+## Set it up with a coding agent
+
+Tell your agent: "run `wholeco setup` and follow it". It reads your app, writes `wholeco.config.mjs`, and checks it with `wholeco try`. The same instructions are in [SETUP.md](SETUP.md).
+
+## What it breaks
+
+| Family | Examples |
+|---|---|
+| Network | a lost reply, a failed request, an event that is early, late, repeated or missing |
+| People | paying from two tabs, changing the cart during payment, cancelling and then paying, two buyers for the last item |
+| Time and owners | a payment that takes days and then succeeds or fails, a refund made in the Stripe Dashboard |
+
+Every result also lists what was not covered.
+
 ## With Stripe
 
 Set `gateway: 'stripe'` in the config; see `examples/stripe.config.mjs`. A Node app needs no code changes: calls to `*.stripe.com` are sent to the simulated company, and test keys are supplied. Your real keys are not used. Apps in other languages must point their Stripe library at `STRIPE_API_BASE`.
 
 **Simulated:** one-time payments with hosted Checkout Sessions and PaymentIntents, manual capture, refunds, customers, products, prices, events, idempotency keys and signed webhooks.
 
-**Not simulated:** subscriptions, invoices, coupons, tax, shipping rates, Connect, disputes, 3-D Secure, delayed payment methods. An app that calls one is reported as "not tested", never as passing.
+**Not simulated:** subscriptions, invoices, coupons, tax, shipping rates, Connect, disputes, 3-D Secure. An app that calls one is reported as "not tested", never as passing.
 
 **What the responses are checked against:** Stripe's published OpenAPI schema and the official Node library. They have **not** been compared with Stripe's test mode.
 
 ## Limits
 
-- Only run on the example shops in this folder so far.
+- Tried on a small number of open-source shops so far. Success criteria that were not met in the first round are recorded in `experiment/`.
 - No finding means nothing was found, not that nothing exists.
 - The agents in `examples/` are scripts that test the grader, not models. The agent command uses the neutral gateway, not Stripe.
 

@@ -5,7 +5,7 @@ const insist = async f => { const r = await f(); return r.ok ? r : f() }
 export default {
   name: 'Example Stripe shop',
   gateway: 'stripe',
-  events: ['checkout.session.completed'], // the events your endpoint is subscribed to
+  events: ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'charge.refunded'], // the events your endpoint is subscribed to
   cwd: fileURLToPath(new URL('.', import.meta.url)),
   command: ['node', 'stripe-shop.mjs'],
   async story({ app, pay, accepted, settled }) {

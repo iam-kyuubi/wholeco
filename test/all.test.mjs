@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import config from '../examples/wholeco.config.mjs'
-import { hunt, run } from '../src/hunt.mjs'
+import { hunt, run, coverage } from '../src/hunt.mjs'
 import { agentRun } from '../src/agent.mjs'
 import { compare, markdown, html } from '../src/report.mjs'
 import { judge, LAWS } from '../src/laws.mjs'
@@ -26,6 +26,7 @@ test('cancelling an unpaid order owes nothing', () => {
 test('what a customer may do is off in the plain run, then offered as a fault', async () => {
   const seen = [], c = { ...config, story: x => { seen.push(x.does('two_tabs')); return config.story(x) } }
   const plain = await as(false, () => run(c)), act = plain.options.filter(o => o.kind === 'two_tabs')
+  assert.ok(coverage(plain, c).tried.includes('two_tabs') && coverage(plain, c).missed.some(m => m.what === 'last_item'))
   assert.deepEqual(act, [{ point: 'customer two_tabs#1', kind: 'two_tabs' }]); await as(false, () => run(c, act)); assert.deepEqual(seen, [false, true])
 })
 test('a story where nobody buys is not an all-clear', async () => {
@@ -36,7 +37,7 @@ test('pull request door reports only what is new', () => {
   assert.match(markdown(compare(bad, good)), /Fixed by this change/)
 })
 test('client report covers every finding in both languages and escapes names', () => {
-  for (const l of ['en', 'ar']) { const h = html(bad, '<script>', l); assert.equal(h.split('<section>').length - 1, bad.findings.length); assert.ok(!h.includes('undefined') && !h.includes('<script>')) }
+  for (const l of ['en', 'ar']) { const h = html(bad, '<script>', l); assert.equal(h.split('<section>').length - 1, bad.findings.length + 1); assert.ok(!h.includes('undefined') && !h.includes('<script>')) }
 })
 test('agent door: graded on final state', async () => {
   const a = n => agentRun(['node', fileURLToPath(new URL(`../examples/agent-${n}.mjs`, import.meta.url))])
@@ -51,6 +52,6 @@ test('a refund the shop recorded is not a loss, even if the person who asked saw
 })
 test('every law can fire', () => {
   const co = (payments, refunds = []) => ({ payments, refunded: id => refunds.filter(r => r[0] === id).reduce((a, r) => a + r[1], 0) }), p = (id = 'a') => ({ id, order_ref: '1', amount: 100 }), o = (status = 'paid') => [{ ref: '1', total: 100, status }], ret = [{ ref: '1', amount: 40 }]
-  const fired = [judge(co([p()]), o('cancelled')), judge(co([p(), p('b')]), o()), judge(co([p()], [['a', 80]]), o('returned'), ret), judge(co([p()]), o(), ret), judge(co([]), o()), judge(co([p()]), [{ ...o()[0], fulfilled: 2 }])].flat().map(b => b.law)
+  const fired = [judge(co([p()]), o('cancelled')), judge(co([p(), p('b')]), o()), judge(co([p()], [['a', 80]]), o('returned'), ret), judge(co([p()]), o(), ret), judge(co([]), o()), judge(co([p()]), [{ ...o()[0], fulfilled: 2 }]), judge(co([p(), { ...p('b'), order_ref: '2' }]), [...o(), { ...o()[0], ref: '2' }], [], 1), judge({ ...co([p()], [['a', 100]]), outside: new Set(['a']) }, o())].flat().map(b => b.law)
   assert.deepEqual(new Set(fired), new Set(Object.keys(LAWS)))
 })

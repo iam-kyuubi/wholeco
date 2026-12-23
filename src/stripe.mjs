@@ -10,6 +10,7 @@ export const EVENTS = ['checkout.session.completed', 'payment_intent.succeeded',
 const PREFIX = { payment_intent: 'pi_', 'checkout.session': 'cs_test_', charge: 'ch_', refund: 're_', customer: 'cus_', product: 'prod_', price: 'price_', event: 'evt_', item: 'li_', payment_method: 'pm_' }
 // Real API calls take time. With instant answers, two handlers never overlap and double deliveries stay hidden.
 const LATENCY_MS = 40
+const INSTANT = new Set(['card', 'link', 'paypal', 'cashapp', 'alipay', 'amazon_pay', 'revolut_pay', 'klarna', 'affirm', 'afterpay_clearpay', 'ideal', 'bancontact', 'eps', 'p24', 'blik', 'wechat_pay', 'grabpay', 'twint', 'mobilepay'])
 const now = () => Math.floor(Date.now() / 1000)
 const newId = kind => PREFIX[kind] + randomBytes(12).toString('hex')
 const make = (kind, values) => ({ ...structuredClone(SHAPES.objects[kind]), id: newId(kind), created: now(), ...values })
@@ -52,12 +53,14 @@ const KINDS = {
   webhook: ['early', 'duplicate', 'repeat', 'late', 'drop'],
   hook: ['race', 'duplicate', 'repeat', 'late', 'drop'],
   customer: ['closed_tab', 'refresh'],
+  bank: ['delayed_ok', 'delayed_fail'],
+  owner: ['dashboard_refund'],
 }
 
 export class StripeCompany extends Company {
   constructor({ events = EVENTS, prices = {}, ...rest } = {}) {
     super(rest)
-    Object.assign(this, { events, objects: new Map(), lines: new Map(), unsupported: new Set(), ignored: new Set(), saved: new Map(), known: new Set(), dark: new Map() })
+    Object.assign(this, { events, objects: new Map(), lines: new Map(), unsupported: new Set(), ignored: new Set(), saved: new Map(), known: new Set(), dark: new Map(), outside: new Set() })
     for (const [id, p] of Object.entries(prices)) { const product = this.put(make('product', { name: id })); this.put(make('price', { type: 'one_time', product: product.id, ...p, id, unit_amount_decimal: String(p.unit_amount) })) }
   }
   kinds(point) { return KINDS[point.split(' ')[0]] }
@@ -201,7 +204,7 @@ export class StripeCompany extends Company {
       ui_mode: p.ui_mode ?? 'hosted_page', url: hosted ? `${this.url}/pay/${id}` : null, client_secret: hosted ? null : id + '_secret_test', custom_text: { after_submit: null, shipping_address: null, submit: null, terms_of_service_acceptance: null }, total_details: { amount_discount: 0, amount_shipping: 0, amount_tax: 0 },
     }))
     s.return_url = p.return_url; if (s.return_url === undefined) delete s.return_url
-    this.intentData ??= new Map(); this.intentData.set(id, { ...p.payment_intent_data, askAddress: p.billing_address_collection === 'required' || !!p.shipping_address_collection })
+    this.slow(id, p); this.intentData ??= new Map(); this.intentData.set(id, { ...p.payment_intent_data, askAddress: p.billing_address_collection === 'required' || !!p.shipping_address_collection })
     return s
   }
   expireSession(p, id, events) {
@@ -217,8 +220,14 @@ export class StripeCompany extends Company {
     if (p.customer) this.get(p.customer, 'customer')
     const id = newId('payment_intent')
     const pi = this.put(make('payment_intent', { id, client_secret: `${id}_secret_${randomBytes(8).toString('hex')}`, amount, amount_received: 0, amount_capturable: 0, currency: p.currency, customer: p.customer ?? null, description: p.description ?? null, receipt_email: p.receipt_email ?? null, metadata: plain(p.metadata), capture_method: p.capture_method === 'manual' ? 'manual' : p.capture_method ?? 'automatic', confirmation_method: 'automatic', payment_method_types: p.payment_method_types ? list(p.payment_method_types) : ['card'], status: p.payment_method ? 'requires_confirmation' : 'requires_payment_method', payment_method: p.payment_method ?? null }))
-    events.push(['payment_intent.created', { ...pi }])
+    this.slow(id, p); events.push(['payment_intent.created', { ...pi }])
     return yes(p.confirm) ? this.confirmIntent(p, id, events) : pi
+  }
+  // A payment that takes days (bank debit, voucher) can only happen where the app did not limit itself to cards.
+  slow(id, p) {
+    const types = list(p.payment_method_types)
+    if (p.capture_method === 'manual' || p.payment_intent_data?.capture_method === 'manual') return
+    if (types.length ? types.some(t => !INSTANT.has(t)) : id.startsWith('cs_') || yes(p.automatic_payment_methods?.enabled)) (this.canWait ??= new Set()).add(id)
   }
   updateIntent(p, id) {
     const pi = this.get(id, 'payment_intent')
@@ -274,20 +283,25 @@ export class StripeCompany extends Company {
   // The customer pays on the hosted page (session URL or ID) or in the page (client secret or PaymentIntent ID), then returns to the shop.
   async pay(what, { returnUrl, returned } = {}) {
     const id = String(what).match(/(cs_test_|pi_)[0-9a-f]+/)?.[0]; if (!id) throw new Error(`pay() needs a Checkout Session or PaymentIntent, got: ${what}`)
-    const events = []; let back = returnUrl
-    if (id.startsWith('pi_')) this.confirmIntent({ payment_method: 'pm_card_visa' }, id, events)
+    const events = []; let back = returnUrl, waiting
+    const wait = this.canWait?.has(id) ? this.point('bank payment') : undefined
+    if (id.startsWith('pi_') && wait) { const pi = this.get(id, 'payment_intent'); if (pi.status !== 'requires_payment_method') throw new Error(`PaymentIntent is ${pi.status}`); pi.status = 'processing'; waiting = pi; events.push(['payment_intent.processing', pi]) }
+    else if (id.startsWith('pi_')) this.confirmIntent({ payment_method: 'pm_card_visa' }, id, events)
     else {
       const s = this.get(id, 'checkout.session'), d = this.intentData.get(id)
       if (s.status !== 'open') throw new Error(`Checkout Session is ${s.status}`)
       if (s.amount_total) {
         const pi = this.createIntent({ amount: s.amount_total, currency: s.currency, customer: s.customer ?? undefined, metadata: d.metadata, description: d.description, capture_method: d.capture_method }, null, [])
-        this.charge(pi, events); s.payment_intent = pi.id; s.payment_status = pi.status === 'succeeded' ? 'paid' : 'unpaid'
+        if (wait) { pi.status = 'processing'; waiting = pi } else this.charge(pi, events)
+        s.payment_intent = pi.id; s.payment_status = pi.status === 'succeeded' ? 'paid' : 'unpaid'
       }
       const address = d.askAddress && { city: 'Riyadh', country: 'SA', line1: '1 Test Street', line2: null, postal_code: '11564', state: null }
       s.customer_details = { address: address || { city: null, country: null, line1: null, line2: null, postal_code: null, state: null }, email: s.customer_email ?? 'customer@example.com', name: 'Test Customer', phone: null, tax_exempt: 'none', tax_ids: [], business_name: null, individual_name: null }
       s.status = 'complete'; s.url = null; events.push(['checkout.session.completed', s])
       back = (s.success_url ?? s.return_url)?.replaceAll('{CHECKOUT_SESSION_ID}', id)
     }
+    // The bank answers after the customer has left.
+    if (waiting) this.later(400, () => this.bankAnswers(waiting, wait === 'delayed_ok', id))
     const { during, after } = await this.emit(events, 'hook')
     if (!back && !returned) { await Promise.all(during.map(f => f())); after.forEach(f => f()); return }
     // Only the app under test may be visited, never an outside address.
@@ -295,6 +309,22 @@ export class StripeCompany extends Company {
     const kind = this.point('customer return'), visit = returned ?? (() => fetch(back).then(r => r.arrayBuffer()))
     await Promise.all([...during.map(f => f()), ...(kind === 'closed_tab' ? [] : kind === 'refresh' ? [visit(), visit()] : [visit()])])
     after.forEach(f => f())
+  }
+
+  async bankAnswers(pi, ok, id) {
+    const events = [], s = id.startsWith('cs_') && this.get(id)
+    if (pi.status !== 'processing') return
+    if (ok) this.charge(pi, events)
+    else { pi.status = 'requires_payment_method'; events.push(['payment_intent.payment_failed', pi]) }
+    if (s) { if (ok) s.payment_status = 'paid'; events.push([`checkout.session.async_payment_${ok ? 'succeeded' : 'failed'}`, s]) }
+    await this.emit(events, 'webhook')
+  }
+  // Once the story is over, the owner may refund someone straight from the Stripe Dashboard, outside the app.
+  async afterStory() {
+    const p = this.payments.find(p => !this.refunded(p.id))
+    if (!p || this.point('owner refund') !== 'dashboard_refund') return
+    const events = []; this.createRefund({ charge: p.id }, null, events); this.outside.add(p.id)
+    await this.emit(events, 'webhook')
   }
 
   // Link each payment to an order by whatever the app stored: a session, a PaymentIntent, metadata or a reference.
