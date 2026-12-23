@@ -5,7 +5,8 @@ const need = createRequire(APP + '/package.json'), url = 'mongodb://127.0.0.1:27
 let db; const mongo = async () => { if (db) return db; const m = createRequire(need.resolve('@payloadcms/db-mongodb'))('mongoose'); const c = await m.createConnection(url).asPromise(); return db = { id: () => new m.Types.ObjectId(), at: n => c.db.collection(n) } }
 const secret = createHash('sha256').update('x').digest('hex').slice(0, 32)
 export default {
-  name: 'next-digital-marketplace', gateway: 'stripe', cwd: APP, command: ['node', '--import', FENCE, 'dist/server.js'], webhookPath: '/api/webhooks/stripe',
+  // Its receipt email fails in the background after an order is marked paid. A host would restart the server; here it is only logged.
+  name: 'next-digital-marketplace', gateway: 'stripe', cwd: APP, command: ['node', '--trace-exit', '--unhandled-rejections=warn', '--import', FENCE, 'dist/server.js'], webhookPath: '/api/webhooks/stripe',
   events: ['checkout.session.completed'], prices: { price_item: { unit_amount: 2000, currency: 'eur' }, price_fee: { unit_amount: 100, currency: 'eur' } },
   env: ({ app }) => ({ NODE_ENV: 'production', PAYLOAD_CONFIG_PATH: 'dist/payload.config.js', MONGODB_URL: url, PAYLOAD_SECRET: 'x', RESEND_API_KEY: 'x', STRIPE_PRODUCT_KEY: 'price_fee', NEXT_PUBLIC_SERVER_URL: app }),
   async story({ app, pay, settled }) {

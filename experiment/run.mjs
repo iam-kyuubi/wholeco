@@ -1,5 +1,6 @@
 // Runs one project's hunt. Prints nothing about the outcome, because these logs are public.
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { inspect } from 'node:util'
 import { hunt, run } from '../src/hunt.mjs'
 const name = process.argv[2], started = Date.now(), out = {}
 mkdirSync('out', { recursive: true })
@@ -12,7 +13,7 @@ try {
   save()
   // Two faults at once, reported apart from the main count. Losing an event for good is left out here.
   if (process.env.PAIRS) out.pairs = await hunt(config, { depth: 2, workers: config.workers ?? 3, skip: ['drop'] })
-} catch (e) { out.error = String(e.stack ?? e); out.app = e.app }
+} catch (e) { out.error = inspect(e); out.app = e.app }
 save()
 console.log('finished in', out.seconds, 's')
 process.exit() // a story may leave its database connection open
