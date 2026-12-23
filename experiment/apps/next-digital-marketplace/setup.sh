@@ -16,3 +16,6 @@ echo 'module.exports.typescript = { ignoreBuildErrors: true }; module.exports.es
 echo 'export const dynamic = "force-dynamic";' >> src/app/layout.tsx
 npm run build:next
 ls .next/BUILD_ID
+# Its receipt email fails in the background after every purchase, and Next then stops the server. Keep it up, as a host that restarts it would.
+sed -i 's/process.exit(1)/void 0/' node_modules/next/dist/lib/setup-exception-listeners.js
+! grep -n 'process.exit' node_modules/next/dist/lib/setup-exception-listeners.js
