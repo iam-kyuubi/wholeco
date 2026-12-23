@@ -27,7 +27,7 @@ jobs:
         with: { node-version: "${{ steps.node.outputs.v }}" }
       - name: Fetch the project at its fixed commit
         run: |
-          line=$(grep -hoE "[A-Za-z0-9._-]+/${{ matrix.app }} \| [0-9a-f]{40}" experiment/TARGETS.md)
+          line=$(grep -hoE "[A-Za-z0-9._-]+/${{ matrix.app }} \| [0-9a-f]{40}" experiment/TARGETS*.md)
           git init -q target && cd target && git fetch -q --depth 1 "https://github.com/${line%% |*}" "${line##*| }" && git checkout -q FETCH_HEAD
       - name: Set up
         run: mkdir -p out && cd target && date +%s > ../out/start && (bash -e ../experiment/apps/${{ matrix.app }}/setup.sh > ../out/setup.log 2>&1; echo $? > ../out/setup.code; date +%s > ../out/end) || true
