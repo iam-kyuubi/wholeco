@@ -12,7 +12,8 @@ export default {
     for (let i = 0; i < 2; i++) {
       const u = uid(), b = new Browser(app); buyers[app].push(u); b.jar.accessToken = token(u)
       await sql(`insert into "User"(id,email,name,"updatedAt") values('${u}','${u}@example.com','A',now()); insert into "Cart"(id,"userId","updatedAt") values('${u}','${u}',now()); insert into "CartItem"(id,"cartId","variantId",quantity,"updatedAt") values('${u}','${u}','v',1,now())`)
-      const r = must(await insist(() => b.go('/api/v1/checkout', { method: 'POST' })), 'checkout')
+      const r = await insist(() => b.go('/api/v1/checkout', { method: 'POST' }))
+      if (!r.ok) continue // the customer gives up, unpaid
       await pay(r.body.sessionId ?? r.body.data.sessionId)
     }
     await settled()

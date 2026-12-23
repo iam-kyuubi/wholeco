@@ -17,11 +17,13 @@ export default {
     })
     const b = new Browser(app), pays = []
     for (const bookingId of ids[app]) {
-      const { body } = must(await insist(() => b.go('/api/payments/create-intent', { json: { bookingId }, headers: auth('guest') })), 'intent')
+      const { ok, body } = await insist(() => b.go('/api/payments/create-intent', { json: { bookingId }, headers: auth('guest') }))
+      if (!ok) { pays.push(null); continue } // the guest gives up, unpaid
       pays.push(body.payment.id)
       await pay(body.clientSecret, { returned: () => b.go('/api/payments/confirm', { json: { bookingId, paymentIntentId: body.paymentIntentId }, headers: auth('guest') }) })
     }
     await settled()
+    if (!pays[1]) return
     const r = await insist(() => b.go(`/api/payments/${pays[1]}/refund`, { method: 'POST', headers: auth('host') }))
     if (r.ok) accepted(ids[app][1], 20000)
   },

@@ -2,6 +2,8 @@ export AUTH_SECRET=0123456789abcdef0123456789abcdef AUTH_URL=http://127.0.0.1:30
 npm install -g pnpm@10.12.1
 pnpm install --frozen-lockfile
 pnpm exec prisma migrate deploy
+export BILLING_TENANT_ID=default BILLING_PROJECT_ID=default
+pnpm billing:migrate
 pnpm build
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'S'
 insert into products(id,name,price,type,updated_at) values('pack','Credits',2000,'CREDITS_PACKAGE',now());

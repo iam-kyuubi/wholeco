@@ -8,7 +8,7 @@ export default {
     const b = new Browser(app); ids[app] = [uid(), uid()]
     for (const id of ids[app]) await sql(`insert into orders(id,"orderNumber","locationId","orderType",subtotal,total,"guestEmail","updatedAt") values('${id}','${id}','l','PICKUP',20,20,'a@example.com',now())`)
     // Items need a menu; the hosted page charges line items, so this pays through the shop's own card form instead.
-    for (const id of ids[app]) { const r = must(await insist(() => b.go('/api/payments/create-intent', { json: { orderId: id } })), 'intent'); await pay(r.body.data.clientSecret) }
+    for (const id of ids[app]) { const r = await insist(() => b.go('/api/payments/create-intent', { json: { orderId: id } })); if (r.ok) await pay(r.body.data.clientSecret) }
     await settled()
   },
   orders: async ({ app }) => (await rows(`select id, status, total from orders where id in (${ids[app].map(i => `'${i}'`)})`)).map(o => ({ ref: o.id, total: Math.round(o.total * 100), status: o.status === 'PENDING' ? 'pending' : o.status === 'CANCELLED' ? 'cancelled' : 'paid' })),

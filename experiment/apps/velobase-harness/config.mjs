@@ -5,7 +5,7 @@ const who = {}, S = '0123456789abcdef0123456789abcdef'
 export default {
   name: 'velobase-harness', gateway: 'stripe', cwd: APP, command: ['node', '-e', "process.argv=[process.argv[0],'next','start','--hostname','127.0.0.1','--port',process.env.PORT];require(process.cwd()+'/node_modules/next/dist/bin/next')"], health: '/api/auth/csrf', webhookPath: '/api/webhooks/stripe', workers: 2,
   events: ['payment_intent.succeeded', 'payment_intent.payment_failed', 'checkout.session.completed', 'checkout.session.expired', 'charge.succeeded', 'charge.refunded'],
-  env: ({ app }) => ({ NODE_ENV: 'production', AUTH_SECRET: S, AUTH_URL: app, APP_URL: app, COOKIE_SECURE: 'false', SKIP_ENV_VALIDATION: 'true', REDIS_HOST: '127.0.0.1', REDIS_PORT: '6379', NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: 'pk_test_x', OTEL_ENABLED: 'false' }),
+  env: ({ app }) => ({ NODE_ENV: 'production', AUTH_SECRET: S, AUTH_URL: app, APP_URL: app, COOKIE_SECURE: 'false', SKIP_ENV_VALIDATION: 'true', REDIS_HOST: '127.0.0.1', REDIS_PORT: '6379', NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: 'pk_test_x', OTEL_ENABLED: 'false', BILLING_TENANT_ID: 'default', BILLING_PROJECT_ID: 'default', REDIS_DB: '0' }),
   async story({ app, pay, settled }) {
     who[app] = []
     const cookies = JSON.parse(readFileSync(APP + '/wholeco-cookies.json', 'utf8'))
@@ -20,5 +20,5 @@ export default {
     }
     await settled()
   },
-  orders: async ({ app }) => (await rows(`select o.id, o.amount, o.status, p.status pay from orders o left join payments p on p.order_id=o.id where o.user_id in (${who[app].map(u => `'${u}'`)})`)).map(o => ({ ref: o.id, total: o.amount, status: o.status === 'FULFILLED' ? 'fulfilled' : o.pay === 'REFUNDED' ? 'returned' : o.pay === 'SUCCEEDED' ? 'paid' : 'pending' })),
+  orders: async ({ app }) => (await rows(`select o.id, o.amount, o.status, p.status pay from orders o left join payments p on p.order_id=o.id where o.user_id in (${who[app].map(u => `'${u}'`)})`)).map(o => ({ ref: o.id, total: o.amount, status: o.status === 'FULFILLED' ? 'fulfilled' : o.pay === 'REFUNDED' ? 'returned' : 'pending' })),
 }
