@@ -19,7 +19,7 @@ const scenario = async (base, which) => {
       const deliver = c.deliver.bind(c), point = c.point.bind(c)
       // Nobody comes back from the payment page, so the webhook is the only way to learn of the payment.
       c.point = p => p.startsWith('customer return') ? 'closed_tab' : point(p)
-      c.deliver = (type, event, hook) => {
+      c.deliver = async (type, event, hook) => {
         const o = event.data.object, pi = o.object === 'payment_intent' ? o.id : o.payment_intent
         if (PAID.includes(type) && (intent ??= pi) === pi) { paid.push(JSON.stringify(event)); return }
         if (type === 'charge.refunded' && pi === intent) { refunds.push(JSON.stringify(event)); return }

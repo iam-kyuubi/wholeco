@@ -22,10 +22,10 @@ export default {
     for (const f of waiting) await f()
     await settled()
     if (last) return
-    // The first customer sends one of the two back, and the shop's admin refunds it.
-    const [o] = await rows(`select o.id, i.id item, o.status from "Order" o join "OrderItem" i on i."orderId"=o.id where o."userId"='${guests[app][0]}'`); if (o?.status !== 'paid') return
+    // The first customer sends the order back, and the shop's admin presses Refund, which always refunds all of it.
+    const [o] = await rows(`select o.id, o.status from "Order" o where o."userId"='${guests[app][0]}'`); if (o?.status !== 'paid') return
     const a = new Browser(app); await authJs(a, { sub: admin, id: admin, role: 'ADMIN', email: `${admin}@example.com`, tokenVersion: 0 }, SECRET)
-    const r = await insist(() => a.go(`/api/orders/${o.id}/refund`, { headers: csrf(a), json: { items: [{ orderItemId: o.item, quantity: 1 }] } }))
+    const r = await insist(() => a.go(`/api/orders/${o.id}/refund`, { headers: csrf(a), json: {} }))
     if (r.ok) accepted(o.id, Math.round((r.body.refundedAmount ?? r.body.data.refundedAmount) * 100)); else console.error(r.status, JSON.stringify(r.body).slice(0, 300))
     await settled()
   },
