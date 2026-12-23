@@ -28,8 +28,9 @@ export async function run(config, faults = []) {
   const company = await (stripe ? new StripeCompany({ faults, events: config.events, prices: config.prices }) : new Company({ faults })).start(), port = await freePort(), app = `http://127.0.0.1:${port}`
   company.webhookUrl = app + (config.webhookPath ?? '/webhooks')
   const [cmd, ...args] = config.command
-  let err = ''
-  const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, detached: !!config.helpers && process.platform !== 'win32', stdio: ['ignore', config.keepStderr ? 'pipe' : 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...config.env?.({ app }) } })
+  let err = '', extra
+  try { extra = config.env?.({ app }) } catch (e) { await company.stop(); throw e }
+  const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, detached: !!config.helpers && process.platform !== 'win32', stdio: ['ignore', config.keepStderr ? 'pipe' : 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...extra } })
   child.stdout?.on('data', d => err = (err + d).slice(-6000)); child.stderr.on('data', d => err = (err + d).slice(-6000)); child.on('error', e => err = String(e))
   try {
     for (let i = 0; ; i++) {

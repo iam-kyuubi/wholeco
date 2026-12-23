@@ -15,3 +15,4 @@ try {
 } catch (e) { out.error = String(e.stack ?? e); out.app = e.app }
 save()
 console.log('finished in', out.seconds, 's')
+process.exit() // a story may leave its database connection open
