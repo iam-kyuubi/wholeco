@@ -10,5 +10,7 @@ npm run build:server || true
 npm run copyfiles
 # The pages fail the same type check. The payment code is in the server built above, so skip it for the pages.
 echo 'module.exports.typescript = { ignoreBuildErrors: true }; module.exports.eslint = { ignoreDuringBuilds: true }' >> next.config.js
+# Two pages also cannot be prepared ahead of time, so render them on request.
+echo 'export const dynamic = "force-dynamic";' >> src/app/layout.tsx
 npm run build:next
 ls .next/BUILD_ID
