@@ -18,6 +18,11 @@ test('sturdy shop: no false alarms', async () => {
   good = await as(false, () => hunt(config))
   assert.equal(good.baselineBroken, undefined); assert.deepEqual([good.findings, good.unstable, good.skipped], [[], [], 0])
 })
+test('cancelling an unpaid order owes nothing', () => {
+  const c = { payments: [], refunds: [], refunded: () => 0 }, o = [{ ref: '1', total: 5, status: 'cancelled' }]
+  assert.deepEqual(judge(c, o, [{ ref: '1', amount: 5 }]), [])
+  assert.deepEqual(judge({ ...c, payments: [{ id: 'p', order_ref: '1', amount: 5 }] }, o, [{ ref: '1', amount: 5 }]).map(b => b.law), ['paid_order_is_live', 'return_is_refunded'])
+})
 test('a story where nobody buys is not an all-clear', async () => {
   assert.equal((await as(false, () => hunt({ ...config, story: async () => {} }))).nothingBought, true)
 })

@@ -19,7 +19,8 @@ export function judge(company, orders, returns = []) {
     if (order && captured - refunded > order.total) add('charged_once', ref, { captured, total: order.total })
     if (live && order.total > 0 && !captured) add('live_order_is_paid', ref, { order: order.status })
     if (order?.fulfilled > 1) add('fulfilled_once', ref, { times: order.fulfilled })
-    const due = returns.filter(r => r.ref === ref).reduce((a, r) => a + r.amount, 0)
+    // Cancelling an order that was never paid for owes nothing.
+    const due = Math.min(captured, returns.filter(r => r.ref === ref).reduce((a, r) => a + r.amount, 0))
     // Refunding a duplicate capture or a dead order is a repair, so only judge returns on a single live capture.
     // The person who asked may have seen an error while the shop went on to record the refund correctly. That is not a loss.
     const known = Math.max(due, order?.refunded ?? 0, order?.status === 'returned' && (company.refunds ?? []).filter(r => pays.some(p => p.id === r.payment_id)).length === 1 ? refunded : 0)
