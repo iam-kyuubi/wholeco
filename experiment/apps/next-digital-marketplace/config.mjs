@@ -11,9 +11,10 @@ export default {
   async story({ app, pay, settled }) {
     const m = await mongo(); buyers[app] = []
     for (let i = 0; i < 2; i++) {
-      const user = m.id(), item = m.id(), now = new Date(), b = new Browser(app); buyers[app].push(user)
+      const user = m.id(), item = m.id(), photo = m.id(), now = new Date(), b = new Browser(app); buyers[app].push(user)
       await m.at('users').insertOne({ _id: user, email: `${user}@example.com`, role: 'user', _verified: true, products: [], product_files: [], loginAttempts: 0, createdAt: now, updatedAt: now })
-      await m.at('products').insertOne({ _id: item, user, name: 'P', price: 20, category: 'ui_kits', priceId: 'price_item', stripeId: 'prod_x', images: [], approvedForSale: 'approved', createdAt: now, updatedAt: now })
+      await m.at('media').insertOne({ _id: photo, user, filename: `${photo}.png`, mimeType: 'image/png', filesize: 1, width: 1, height: 1, createdAt: now, updatedAt: now })
+      await m.at('products').insertOne({ _id: item, user, name: 'P', price: 20, category: 'ui_kits', priceId: 'price_item', stripeId: 'prod_x', images: [{ id: String(m.id()), image: photo }], approvedForSale: 'approved', createdAt: now, updatedAt: now })
       b.jar['payload-token'] = jwt({ id: String(user), collection: 'users', email: `${user}@example.com` }, secret)
       const ask = async () => { const r = await b.go('/api/trpc/payment.createSession', { json: { productIds: [String(item)] } }); const to = r.body?.result?.data?.url; return { ...r, ok: r.ok && !!to, to } }
       const r = await insist(ask)
