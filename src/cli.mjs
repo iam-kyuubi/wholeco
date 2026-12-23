@@ -20,6 +20,7 @@ if (cmd === 'hunt') {
   const c = await config(), r = await hunt(c, { depth: Number(v.depth) })
   if (v.out) writeFileSync(v.out, JSON.stringify({ name: c.name, ...r }, null, 1))
   if (r.unsupported) { console.error('Not tested. The app uses parts of Stripe that are not simulated yet:', r.unsupported); process.exit(2) }
+  if (r.nothingBought) { console.error('Not tested. The customer story ended without a payment. Check the config or the app.'); process.exit(2) }
   if (r.baselineBroken) { console.error('Laws are broken with no failures injected. Check the config or the app:', r.baselineBroken); process.exit(2) }
   console.log(`${r.tried} runs, ${r.findings.length} ways to lose money${r.skipped ? `, ${r.skipped} combinations skipped` : ''}\n`)
   r.findings.forEach((f, i) => console.log(`${i + 1}  ${LAWS[f.law]}\n   ${detail(f)}\n   ${cause(f)}   (${f.replayed})${isRare(f) ? '\n   Rare: Stripe-style retries normally deliver it later' : ''}\n`))

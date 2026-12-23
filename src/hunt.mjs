@@ -42,7 +42,7 @@ export async function run(config, faults = []) {
     if (config.settle) { await config.settle({ app }); await company.settled() }
     const orders = await config.orders({ app })
     company.resolve(orders)
-    return { orders, faults, broken: judge(company, orders, returns), options: company.points.flatMap(point => company.kinds(point).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
+    return { orders, paid: company.payments.length, faults, broken: judge(company, orders, returns), options: company.points.flatMap(point => company.kinds(point).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
   } catch (e) { if (config.keepStderr) e.app = err; throw e
   } finally { await kill(child, cmd !== 'node', config.helpers); await company.stop() }
 }
@@ -57,6 +57,8 @@ export async function hunt(config, { depth = 1, replays = 5, workers = Math.max(
   const base = await run(config)
   if (base.unsupported.length) return { unsupported: base.unsupported, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
   if (base.broken.length) return { baselineBroken: base.broken, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
+  // Nobody managed to buy anything, so an empty list of findings would be a false all-clear.
+  if (!base.paid) return { nothingBought: true, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
   const singles = base.options.filter(o => !skip.includes(o.kind)).map(o => [o])
   let sets = singles
   if (depth > 1) sets = [...singles, ...singles.flatMap((a, i) => singles.slice(i + 1).filter(b => b[0].point !== a[0].point).map(b => [...a, ...b]))]

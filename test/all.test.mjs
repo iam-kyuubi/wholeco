@@ -18,6 +18,9 @@ test('sturdy shop: no false alarms', async () => {
   good = await as(false, () => hunt(config))
   assert.equal(good.baselineBroken, undefined); assert.deepEqual([good.findings, good.unstable, good.skipped], [[], [], 0])
 })
+test('a story where nobody buys is not an all-clear', async () => {
+  assert.equal((await as(false, () => hunt({ ...config, story: async () => {} }))).nothingBought, true)
+})
 test('pull request door reports only what is new', () => {
   assert.equal(compare(good, bad).added.length, bad.findings.length); assert.equal(compare(bad, bad).added.length, 0)
   assert.match(markdown(compare(bad, good)), /Fixed by this change/)
