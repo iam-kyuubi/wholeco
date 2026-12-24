@@ -1,7 +1,7 @@
 import { APP, Browser, insist, mongo, NEXT, rows, sql, uid } from '../../help.mjs'
 import { createHmac } from 'node:crypto'
 const buyers = {}, SECRET = 'x'.repeat(40)
-const redis = (...command) => fetch('http://127.0.0.1:8079', { method: 'POST', headers: { authorization: 'Bearer x' }, body: JSON.stringify(command) }).then(r => { if (!r.ok) throw new Error(`redis ${r.status}`) })
+const redis = (...command) => fetch('http://127.0.0.1:8079', { method: 'POST', headers: { authorization: 'Bearer x', 'content-type': 'application/json' }, body: JSON.stringify(command) }).then(async r => { if (!r.ok) throw new Error(`redis ${r.status} ${await r.text()}`) })
 // The app keeps its sessions in Redis. This is what signing in leaves there and in the browser.
 async function signedIn(app) {
   const b = new Browser(app), id = uid(), token = uid().replaceAll('-', ''), email = `${id.slice(0, 12)}@example.com`, at = new Date().toISOString(), until = new Date(Date.now() + 8e7).toISOString()
