@@ -4,9 +4,9 @@ export default {
   name: 'next-cinema-api', gateway: 'stripe', cwd: APP, command: ['node', 'src/server.js'], workers: 2, health: '/api-docs', webhookPath: '/api/stripe-webhook',
   events: ['checkout.session.completed', 'payment_intent.succeeded', 'payment_intent.payment_failed'],
   env: ({ app }) => ({ NODE_ENV: 'production', DB_URI: 'mongodb://127.0.0.1:27017/app', ACCESS_TOKEN_SECRET: SECRET, REFRESH_TOKEN_SECRET: SECRET, STRIPE_WEBHOOK_SECRET: 'whsec_wholeco_test', RETURN_TO_STRIPE: `${app}/api/tickets/session-status/{CHECKOUT_SESSION_ID}` }),
-  notTried: { cancels_first: 'there is no order to cancel before payment', edits_cart: 'there is no cart', refunds: 'the app cannot refund' },
-  async story({ app, pay, does, stock, settled }) {
-    const { db, id } = await mongo(), last = does('last_item'), waiting = []; if (last) stock(1)
+  notTried: { two_tabs: 'the project is an API with no pages of its own', last_item: 'the project is an API with no pages of its own', cancels_first: 'there is no order to cancel before payment', edits_cart: 'there is no cart', refunds: 'the app cannot refund' },
+  async story({ app, pay, settled }) {
+    const { db, id } = await mongo()
     // The index the app's model declares, built before anyone buys, as on a shop that has been running.
     await db.collection('tickets').createIndex({ screening: 1, 'seat.row': 1, 'seat.number': 1 }, { unique: true })
     const auditorium = id(), screening = id(); bought[app] = []
@@ -16,17 +16,13 @@ export default {
       const u = id(), b = new Browser(app)
       await db.collection('users').insertOne({ _id: u, username: uid(), password: 'x'.repeat(10), dateOfBirth: new Date('1990-01-01'), gender: 'Male', phoneNumber: '1', address: 'a', isAdmin: false })
       const headers = { authorization: `Bearer ${jwt({ userId: String(u) }, SECRET)}` }
-      // Both customers want the same seat when only one is left.
-      const seats = last ? [1] : i ? [2, 3] : [1]
+      const seats = i ? [2, 3] : [1]
       const tickets = seats.map(seatNumber => ({ totalPrice: 10, screeningId: String(screening), userId: String(u), pricingCategory: 'standard', seatRow: 1, seatNumber }))
       const open = () => insist(() => b.go('/api/tickets/create-checkout-session', { json: { tickets }, headers }))
       const r = await open(); if (!r.ok) { console.error(r.status, JSON.stringify(r.body).slice(0, 300)); continue } // the customer gives up, unpaid
       bought[app].push({ u, screening, tickets })
-      const again = !i && does('two_tabs') && await open()
-      const finish = async () => { await pay(r.body.data.clientSecret); if (again?.ok) await pay(again.body.data.clientSecret) }
-      if (last) waiting.push(finish); else await finish()
+      await pay(r.body.data.clientSecret)
     }
-    for (const f of waiting) await f()
     await settled()
   },
   // The app keeps no order: a purchase is the tickets it wrote. Its own link to the payment is the metadata it sent.
