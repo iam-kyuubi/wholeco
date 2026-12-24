@@ -60,7 +60,7 @@ class Shop(BaseHTTPRequestHandler):
                     event = stripe.Webhook.construct_event(raw, self.headers['stripe-signature'], SECRET)
                 except Exception:
                     return self.end(400)
-                if event['type'] == 'checkout.session.completed':
+                if event['type'] in ('checkout.session.completed', 'checkout.session.async_payment_succeeded'):
                     fulfil(event['data']['object']['id'])
                 obj = event['data']['object']
                 if event['type'] == 'charge.refunded' and obj['refunded']:
