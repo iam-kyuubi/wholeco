@@ -19,5 +19,5 @@ export default {
     await settled()
   },
   // Pro credits are spent only while the plan is pro and the subscription is not past due (services/stripe/subscription.ts).
-  orders: async ({ app }) => (await rows(`select email, plan, "subscriptionStatus" status, "stripeSubscriptionId" sub from "User" where email in (${users[app].map(i => `'${i}'`)})`)).map(x => ({ ref: x.email, ...(x.sub && { payment: x.sub }), total: 1900, status: x.plan === 'pro' && x.status === 'ACTIVE' ? 'paid' : 'pending' })),
+  orders: async ({ app }) => (await rows(`select id, email, plan, "subscriptionStatus" status, "stripeSubscriptionId" sub from "User" where email in (${users[app].map(i => `'${i}'`)})`)).map(x => ({ ref: x.id, ...(x.sub && { payment: x.sub }), total: 1900, status: x.plan === 'pro' && x.status === 'ACTIVE' ? 'paid' : 'pending' })),
 }
