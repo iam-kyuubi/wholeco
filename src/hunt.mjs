@@ -99,7 +99,8 @@ export async function hunt(config, { depth = 1, replays = 5, workers = Math.max(
   const all = [...found.values()]
   for (const f of all) f.replayed = (await pool(Array(replays).fill(f.faults), workers, x => run(config, x))).filter(r => lawsOf(r).has(f.law)).length + '/' + replays
   const stable = f => f.replayed === `${replays}/${replays}`
-  // A burst that breaks what a plain duplicate already breaks is the same mistake.
-  const kept = all.filter(f => !(f.faults.length === 1 && f.faults[0].kind === 'burst' && all.some(g => g.law === f.law && stable(g) && g.faults.length === 1 && g.faults[0].kind === 'duplicate' && g.faults[0].point === f.faults[0].point)))
+  // Several ways of sending one event twice that break the same thing are the same mistake.
+  const RANK = { duplicate: 0, overlap: 1, overlap_later: 2, burst: 3 }
+  const kept = all.filter(f => !(f.faults.length === 1 && f.faults[0].kind in RANK && all.some(g => g.law === f.law && stable(g) && g.faults.length === 1 && g.faults[0].point === f.faults[0].point && RANK[g.faults[0].kind] < RANK[f.faults[0].kind])))
   return { tried: sets.length + 1, skipped, partial: [...partial], coverage: coverage(base, config), ignored: base.ignored, baseline: { log: base.log, stderr: base.stderr, orders: base.orders }, findings: kept.filter(stable), unstable: kept.filter(f => !stable(f)) }
 }

@@ -7,9 +7,11 @@ export default {
   cwd: fileURLToPath(new URL('.', import.meta.url)), command: ['node', 'shop.mjs'],
   async story({ app, pay, does, accepted, settled }) {
     for (const [ref, total] of [['1', 23000], ['2', 41200]]) {
-      const open = async () => { const r = await insist(() => post(app + '/checkout', { ref, total })); return r.ok ? (await r.json()).url : null }
+      const open = async (amount = total) => { const r = await insist(() => post(app + '/checkout', { ref, total: amount })); return r.ok ? (await r.json()).url : null }
       const url = await open(); if (!url) continue
       const second = ref === '1' && does('two_tabs') && await open()
+      // The customer adds to the cart, then pays on the page that was already open.
+      if (ref === '1' && does('edits_cart')) await open(total * 2)
       await pay(url); if (second && second !== url) await pay(second)
     }
     await settled()
@@ -25,5 +27,6 @@ export const CORPUS = {
   check_then_act: 'fulfilled_once', ships_every_time: 'fulfilled_once',
   return_page_only: 'paid_order_is_live', new_page_every_time: 'charged_once',
   refund_without_key: 'return_refunded_once', ignores_refunds: 'refund_is_recorded',
+  total_changes_after_page: 'paid_in_full',
   crashes_on_bad_signature: 'app_stays_up',
 }

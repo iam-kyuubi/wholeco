@@ -77,6 +77,14 @@ export class Company {
     o.status = body.status ?? o.status
     send(200, o)
   }
+  // Holds one gateway request until the other copy is done. The copy gives up on its own if the app
+  // makes it wait for the first, so a lock cannot hang the run.
+  async atGate() {
+    const gate = this.gate
+    if (!gate || gate.skip-- > 0) return
+    this.gate = null
+    await gate.run()
+  }
   later(ms, fn) { this.busy++; setTimeout(() => fn().finally(() => this.busy--), ms) }
   async deliver(event, data, hook) {
     if (!this.webhookUrl || hook === 'drop') return
@@ -88,6 +96,17 @@ export class Company {
       } catch { this.log.push({ what: 'webhook', event, order_ref: data.order_ref, answer: 'none' }); return false }
     }
     if (hook === 'duplicate') { await Promise.all([once(), once()]); return }
+    // A second copy arrives while the first is stopped at its first (or second) call to the gateway.
+    // This places the overlap exactly there instead of hoping the timing lines up.
+    if (hook === 'overlap' || hook === 'overlap_later') {
+      let sent
+      this.gate = { skip: hook === 'overlap' ? 0 : 1, run: () => sent = once() }
+      await once()
+      this.gate = null
+      // The app never got that far, so the copy still arrives, just afterwards.
+      await (sent ?? once())
+      return
+    }
     // Several copies at once, to widen the gap between checking and writing.
     if (hook === 'burst') { await Promise.all(Array.from({ length: 6 }, once)); return }
     if (hook === 'repeat') { if (await once()) await once(); return }

@@ -19,6 +19,8 @@ http.createServer(async (q, s) => {
     if (url.pathname === '/checkout') {
       const { ref, total } = JSON.parse(raw), o = orders.get(ref) ?? { ref, total, status: 'pending', fulfilled: 0 }
       orders.set(ref, o)
+      // The mistake: the order takes the new cart while the payment page still asks for the old amount.
+      if (BUG === 'total_changes_after_page') o.total = total
       // The correct shop keeps one payment page per order.
       if (o.url && BUG !== 'new_page_every_time') return end(201, { url: o.url })
       const session = await stripe.checkout.sessions.create({ mode: 'payment', client_reference_id: ref, success_url: `${APP_URL}/success?session={CHECKOUT_SESSION_ID}`, line_items: [{ quantity: 1, price_data: { currency: 'sar', unit_amount: total, product_data: { name: 'Order ' + ref } } }] })

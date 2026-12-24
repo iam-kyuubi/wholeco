@@ -14,6 +14,8 @@ const INSTANT = new Set(['card', 'link', 'paypal', 'cashapp', 'alipay', 'amazon_
 const now = () => Math.floor(Date.now() / 1000)
 const newId = kind => PREFIX[kind] + randomBytes(12).toString('hex')
 const make = (kind, values) => ({ ...structuredClone(SHAPES.objects[kind]), id: newId(kind), created: now(), ...values })
+// What Stripe itself sends, so an app that filters unknown clients treats these the same way.
+const USER_AGENT = 'Stripe/1.0 (+https://stripe.com/docs/webhooks)'
 export const stripeSign = (body, t = now(), secret = WEBHOOK_SECRET) => `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}`
 
 class StripeError extends Error { constructor(status, message, extra = {}) { super(message); Object.assign(this, { status, body: { type: 'invalid_request_error', message, ...extra } }) } }
@@ -50,8 +52,8 @@ const LISTS = { '/v1/checkout/sessions': ['checkout.session', ['payment_intent',
 const GETS = [/^\/v1\/(?:checkout\/sessions|payment_intents|refunds|charges|customers|products|prices|events|payment_methods)\/([^/]+)$/]
 const KINDS = {
   request: ['lost_reply', 'lost_request', 'error_500', 'offline'],
-  webhook: ['early', 'duplicate', 'burst', 'repeat', 'late', 'drop'],
-  hook: ['race', 'duplicate', 'burst', 'repeat', 'late', 'drop'],
+  webhook: ['early', 'duplicate', 'burst', 'overlap', 'overlap_later', 'repeat', 'late', 'drop'],
+  hook: ['race', 'duplicate', 'burst', 'overlap', 'overlap_later', 'repeat', 'late', 'drop'],
   forger: ['forged'],
   customer: ['closed_tab', 'refresh'],
   bank: ['delayed_ok', 'delayed_fail'],
@@ -65,7 +67,7 @@ export class StripeCompany extends Company {
     for (const [id, p] of Object.entries(prices)) { const product = this.put(make('product', { name: id })); this.put(make('price', { type: 'one_time', product: product.id, ...p, id, unit_amount_decimal: String(p.unit_amount) })) }
   }
   kinds(point) { return KINDS[point.split(' ')[0]] }
-  headers(id, payload) { return { 'content-type': 'application/json', 'user-agent': 'wholeco', 'stripe-signature': stripeSign(payload) } }
+  headers(id, payload) { return { 'content-type': 'application/json', 'user-agent': USER_AGENT, 'stripe-signature': stripeSign(payload) } }
   put(o) { this.objects.set(o.id, o); return o }
   all(kind) { return [...this.objects.values()].filter(o => o.object === kind).reverse() }
   get(id, kind) {
@@ -79,6 +81,7 @@ export class StripeCompany extends Company {
     const url = new URL(req.url, 'http://x'), path = url.pathname, requestId = 'req_' + randomBytes(7).toString('hex')
     const send = (status, body, extra = {}) => { res.writeHead(status, { 'content-type': 'application/json', 'request-id': requestId, 'stripe-version': SHAPES.version, ...extra }); res.end(JSON.stringify(body)) }
     await sleep(LATENCY_MS)
+    await this.atGate()
     try {
       const auth = req.headers.authorization ?? '', key = auth.startsWith('Basic ') ? Buffer.from(auth.slice(6), 'base64').toString().split(':')[0] : auth.replace(/^Bearer /, '')
       if (!/^(sk|rk)_test_/.test(key)) fail(/_live_/.test(key) ? 'wholeco accepts test keys only' : 'Invalid API Key provided', null, null, 401)
@@ -132,7 +135,8 @@ export class StripeCompany extends Company {
       const event = this.put(make('event', { type, api_version: SHAPES.version, data: { object: structuredClone(object) }, pending_webhooks: 1, request: { id: null, idempotency_key: null } }))
       if (!this.events.includes(type)) continue
       const hook = this.point(`${prefix} ${type}`), go = () => this.deliver(type, event, hook)
-      if (hook === 'early') await go()
+      // A placed overlap happens before the customer is back, so nothing else calls the gateway meanwhile.
+      if (hook === 'early' || (prefix === 'hook' && hook?.startsWith('overlap'))) await go()
       else if (hook === 'race') during.push(go)
       else if (prefix === 'hook') after.push(() => this.later(hook === 'late' ? 150 : 10, go))
       else this.later(hook === 'late' ? 150 : 25, go)
@@ -287,7 +291,8 @@ export class StripeCompany extends Company {
   }
 
   // The customer pays on the hosted page (session URL or ID) or in the page (client secret or PaymentIntent ID), then returns to the shop.
-  async pay(what, { returnUrl, returned, shipping } = {}) {
+  // `reload: false` says `returned` is something the page does once, not a page a customer can refresh.
+  async pay(what, { returnUrl, returned, shipping, reload = true } = {}) {
     const id = String(what).match(/(cs_test_|pi_)[0-9a-f]+/)?.[0]; if (!id) throw new Error(`pay() needs a Checkout Session or PaymentIntent, got: ${what}`)
     const events = []; let back = returnUrl, waiting
     // Someone who never pays sends the app a "paid" event signed with the wrong secret.
@@ -316,7 +321,7 @@ export class StripeCompany extends Company {
     // Only the app under test may be visited, never an outside address.
     if (!returned && new URL(back).origin !== new URL(this.webhookUrl).origin) throw new Error(`Return address is outside the app: ${new URL(back).origin}. Point the app's base URL at the "app" address in your config.`)
     const kind = this.point('customer return'), visit = returned ?? (() => fetch(back).then(r => r.arrayBuffer()))
-    await Promise.all([...during.map(f => f()), ...(kind === 'closed_tab' ? [] : kind === 'refresh' ? [visit(), visit()] : [visit()])])
+    await Promise.all([...during.map(f => f()), ...(kind === 'closed_tab' ? [] : kind === 'refresh' && reload ? [visit(), visit()] : [visit()])])
     after.forEach(f => f())
   }
 
@@ -330,7 +335,7 @@ export class StripeCompany extends Company {
       const event = { id: newId('event'), object: 'event', type, api_version: SHAPES.version, created: now(), livemode: false, pending_webhooks: 1, request: { id: null, idempotency_key: null }, data: { object } }
       const body = JSON.stringify(event)
       try {
-        const r = await fetch(this.webhookUrl, { method: 'POST', body, signal: AbortSignal.timeout(2000), headers: { 'content-type': 'application/json', 'stripe-signature': stripeSign(body, now(), 'whsec_someone_else') } })
+        const r = await fetch(this.webhookUrl, { method: 'POST', body, signal: AbortSignal.timeout(2000), headers: { 'content-type': 'application/json', 'user-agent': USER_AGENT, 'stripe-signature': stripeSign(body, now(), 'whsec_someone_else') } })
         this.log.push({ what: 'forged webhook', event: type, answer: r.status })
       } catch { this.log.push({ what: 'forged webhook', event: type, answer: 'none' }) }
     }

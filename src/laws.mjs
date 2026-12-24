@@ -4,6 +4,7 @@ export const LAWS = {
   app_stays_up: 'The app keeps running whatever arrives',
   paid_order_is_live: 'Every captured payment has a live order, or is refunded in full',
   charged_once: 'A customer is never charged more than the order total',
+  paid_in_full: 'A paid order is paid for in full',
   return_refunded_once: 'A return is never refunded twice',
   return_is_refunded: 'An accepted return gives the money back',
   fulfilled_once: 'An order is never delivered twice',
@@ -25,6 +26,8 @@ export function judge(company, orders, returns = [], units) {
     const live = order && LIVE.has(order.status)
     if (captured > refunded && !live) add('paid_order_is_live', ref, { held: captured - refunded, order: order?.status ?? 'missing' })
     if (order && captured - refunded > order.total) add('charged_once', ref, { captured, total: order.total })
+    // One unit of slack for rounding. A refund explains a smaller amount, so only untouched payments are judged.
+    if (live && captured > 0 && !refunded && order.total - captured > 1) add('paid_in_full', ref, { captured, total: order.total })
     if (live && order.total > 0 && !captured) add('live_order_is_paid', ref, { order: order.status })
     if (order?.fulfilled > 1) add('fulfilled_once', ref, { times: order.fulfilled })
     // Cancelling an order that was never paid for owes nothing.

@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        bug: [none, no_signature_check, trusts_return, check_then_act, ships_every_time, return_page_only, new_page_every_time, refund_without_key, ignores_refunds, crashes_on_bad_signature]
+        bug: [none, no_signature_check, trusts_return, check_then_act, ships_every_time, return_page_only, new_page_every_time, refund_without_key, ignores_refunds, crashes_on_bad_signature, total_changes_after_page]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
