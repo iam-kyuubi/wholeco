@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { APP, Browser, NEXT, insist, must, sql, uid } from '../../help.mjs'
+import { APP, Browser, FENCE, NEXT, insist, must, sql, uid } from '../../help.mjs'
 const users = {}
 // The id the browser sends to run a server action, read from the build the way the browser gets it.
 const ids = {}
@@ -15,9 +15,9 @@ const action = name => ids[name] ??= (() => {
   throw new Error(`no server action ${name}`)
 })()
 export default {
-  name: 'cisco_chemical', gateway: 'stripe', cwd: APP, command: NEXT, webhookPath: '/api/webhooks/stripe',
+  name: 'cisco_chemical', gateway: 'stripe', cwd: APP, command: ['node', '--import', FENCE, ...NEXT.slice(1)], webhookPath: '/api/webhooks/stripe',
   events: ['payment_intent.succeeded'],
-  env: () => ({ NODE_ENV: 'production', DATABASE_URI: process.env.DATABASE_URL, PAYLOAD_SECRET: 'x' }),
+  env: () => ({ NODE_ENV: 'production', DATABASE_URI: process.env.DATABASE_URL, PAYLOAD_SECRET: 'x', RESEND_API_KEY: 're_x' }),
   notTried: { refunds: 'the app cannot refund', edits_cart: 'an order is taken from what the payment was opened with', cancels_first: 'a customer cannot cancel an order', two_tabs: 'each checkout is its own order' },
   async story({ app, pay, does, stock, settled }) {
     const last = does('last_item'); if (last) stock(1)
