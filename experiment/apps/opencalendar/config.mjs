@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { APP, Browser, NEXT, insist, rows, uid } from '../../help.mjs'
+import { APP, Browser, NEXT, insist, rows, sql, uid } from '../../help.mjs'
 const dbs = {}, refs = {}
 export default {
   name: 'opencalendar', gateway: 'stripe', cwd: APP, command: NEXT, webhookPath: '/api/stripe/webhook',
@@ -46,6 +46,14 @@ export default {
       if (r.ok && r.body.cancelled) accepted(last_one.booking.id, 5000)
     }
     await settled()
+  },
+  // The app retries failed refunds from its scheduler. Bring each waiting retry forward and run the scheduler, as the following hours would.
+  async settle({ app }) {
+    for (let i = 0; i < 15; i++) {
+      const due = await sql(`update "Job" set "runAt"=now(), "lockedUntil"=null where kind::text='refund' and "doneAt" is null and "deadAt" is null returning id`, dbs[app])
+      if (!due) return
+      await fetch(`${app}/api/cron/tick`, { headers: { authorization: 'Bearer x' } }).then(r => r.arrayBuffer())
+    }
   },
   orders: async ({ app }) => (await rows(`select id, status::text as status from "Booking" where id in (${refs[app].map(r => `'${r}'`)})`, dbs[app])).map(o => ({ ref: o.id, total: 5000, status: o.status === 'CONFIRMED' ? 'paid' : o.status === 'PENDING_PAYMENT' ? 'pending' : o.status.toLowerCase() })),
 }

@@ -41,7 +41,9 @@ export default {
       const r = await insist(() => call('createPaymentIntentAction', [{ items: [{ id: String(product), quantity: 1 }], currency: 'USD' }], 'clientSecret'))
       if (!r.ok) { if (!i) throw new Error(`no checkout: ${r.status} ${String(r.body).slice(0, 600)}`); continue }
       const intent = r.value.split('_secret_')[0]
-      const finish = () => pay(r.value, { returned: () => call('createOrderAction', [intent], 'id') })
+      // The payment form calls the action once, in the page. A refresh afterwards only reloads the success page.
+      let sent
+      const finish = () => pay(r.value, { returned: () => sent ? b.go('/checkout/success') : (sent = call('createOrderAction', [intent], 'id')) })
       // For the last unit, both buyers reach the payment form before either pays.
       if (last) waiting.push(finish); else await finish()
     }
