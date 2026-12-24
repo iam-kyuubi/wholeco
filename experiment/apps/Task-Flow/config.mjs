@@ -21,5 +21,5 @@ export default {
     await settled()
   },
   // Limits are lifted when Workspace.plan is PRO.
-  orders: async ({ app }) => (await rows(`select id, plan from "Workspace" where id in (${spaces[app].map(i => `'${i}'`)})`)).map(w => ({ ref: w.id, total: 900, status: w.plan === 'PRO' ? 'paid' : 'pending' })),
+  orders: async ({ app }) => (await rows(`select id, plan from workspaces where id in (${spaces[app].map(i => `'${i}'`)})`)).map(w => ({ ref: w.id, total: 900, status: w.plan === 'PRO' ? 'paid' : 'pending' })),
 }

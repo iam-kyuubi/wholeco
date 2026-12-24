@@ -5,7 +5,7 @@ export default {
   events: ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'customer.subscription.updated', 'customer.subscription.deleted'],
   prices: Object.fromEntries([['price_std_m', 599, 'month'], ['price_std_y', 5988, 'year'], ['price_pro_m', 1499, 'month'], ['price_pro_y', 14988, 'year']].map(([id, unit_amount, interval]) => [id, { currency: 'usd', unit_amount, recurring: { interval } }])),
   // Development mode, as in the README's local setup: production mode wants HTTPS for its session cookie.
-  env: ({ app }) => ({ APP_PORT: new URL(app).port, DB_STRING: DB, FRONT_END_URL: app, EXPRESS_SESSION_SECRET: 's'.repeat(40), EMAIL_PROVIDER: 'smtp', SMTP_HOST: '127.0.0.1', GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', GOOGLE_CALLBACK_URL: `${app}/api/auth/google/callback`, STRIPE_STANDARD_MONTHLY_PRICE_ID: 'price_std_m', STRIPE_STANDARD_ANNUAL_PRICE_ID: 'price_std_y', STRIPE_PRO_MONTHLY_PRICE_ID: 'price_pro_m', STRIPE_PRO_ANNUAL_PRICE_ID: 'price_pro_y' }),
+  env: ({ app }) => ({ APP_PORT: new URL(app).port, DB_STRING: DB, FRONT_END_URL: app, EXPRESS_SESSION_SECRET: 's'.repeat(40), EMAIL_PROVIDER: 'smtp', SMTP_HOST: '127.0.0.1', MAILGUN_API_KEY: 'x', GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', GOOGLE_CALLBACK_URL: `${app}/api/auth/google/callback`, STRIPE_STANDARD_MONTHLY_PRICE_ID: 'price_std_m', STRIPE_STANDARD_ANNUAL_PRICE_ID: 'price_std_y', STRIPE_PRO_MONTHLY_PRICE_ID: 'price_pro_m', STRIPE_PRO_ANNUAL_PRICE_ID: 'price_pro_y' }),
   notTried: { last_item: 'nothing sold here runs out', cancels_first: 'there is no order to cancel', edits_cart: 'there is no cart', refunds: 'the app cannot refund' },
   async story({ app, pay, does, settled }) {
     users[app] = []
