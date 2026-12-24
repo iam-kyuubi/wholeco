@@ -88,6 +88,8 @@ export class Company {
       } catch { this.log.push({ what: 'webhook', event, order_ref: data.order_ref, answer: 'none' }); return false }
     }
     if (hook === 'duplicate') { await Promise.all([once(), once()]); return }
+    // Several copies at once, to widen the gap between checking and writing.
+    if (hook === 'burst') { await Promise.all(Array.from({ length: 6 }, once)); return }
     if (hook === 'repeat') { if (await once()) await once(); return }
     if (await once()) return
     // Retries run in the background so an "early" delivery cannot block the API reply.

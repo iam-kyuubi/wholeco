@@ -14,7 +14,7 @@ const INSTANT = new Set(['card', 'link', 'paypal', 'cashapp', 'alipay', 'amazon_
 const now = () => Math.floor(Date.now() / 1000)
 const newId = kind => PREFIX[kind] + randomBytes(12).toString('hex')
 const make = (kind, values) => ({ ...structuredClone(SHAPES.objects[kind]), id: newId(kind), created: now(), ...values })
-export const stripeSign = (body, t = now()) => `t=${t},v1=${createHmac('sha256', WEBHOOK_SECRET).update(`${t}.${body}`).digest('hex')}`
+export const stripeSign = (body, t = now(), secret = WEBHOOK_SECRET) => `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}`
 
 class StripeError extends Error { constructor(status, message, extra = {}) { super(message); Object.assign(this, { status, body: { type: 'invalid_request_error', message, ...extra } }) } }
 const fail = (message, param, code, status = 400) => { throw new StripeError(status, message, { ...(param && { param }), ...(code && { code }) }) }
@@ -50,8 +50,9 @@ const LISTS = { '/v1/checkout/sessions': ['checkout.session', ['payment_intent',
 const GETS = [/^\/v1\/(?:checkout\/sessions|payment_intents|refunds|charges|customers|products|prices|events|payment_methods)\/([^/]+)$/]
 const KINDS = {
   request: ['lost_reply', 'lost_request', 'error_500', 'offline'],
-  webhook: ['early', 'duplicate', 'repeat', 'late', 'drop'],
-  hook: ['race', 'duplicate', 'repeat', 'late', 'drop'],
+  webhook: ['early', 'duplicate', 'burst', 'repeat', 'late', 'drop'],
+  hook: ['race', 'duplicate', 'burst', 'repeat', 'late', 'drop'],
+  forger: ['forged'],
   customer: ['closed_tab', 'refresh'],
   bank: ['delayed_ok', 'delayed_fail'],
   owner: ['dashboard_refund'],
@@ -289,6 +290,8 @@ export class StripeCompany extends Company {
   async pay(what, { returnUrl, returned, shipping } = {}) {
     const id = String(what).match(/(cs_test_|pi_)[0-9a-f]+/)?.[0]; if (!id) throw new Error(`pay() needs a Checkout Session or PaymentIntent, got: ${what}`)
     const events = []; let back = returnUrl, waiting
+    // Someone who never pays sends the app a "paid" event signed with the wrong secret.
+    if (this.point('forger payment') === 'forged') return this.forge(id, returned, returnUrl)
     if (shipping && id.startsWith('pi_')) this.get(id, 'payment_intent').shipping = shipping
     const wait = this.canWait?.has(id) ? this.point('bank payment') : undefined
     if (id.startsWith('pi_') && wait) { const pi = this.get(id, 'payment_intent'); if (pi.status !== 'requires_payment_method') throw new Error(`PaymentIntent is ${pi.status}`); pi.status = 'processing'; waiting = pi; events.push(['payment_intent.processing', pi]) }
@@ -315,6 +318,26 @@ export class StripeCompany extends Company {
     const kind = this.point('customer return'), visit = returned ?? (() => fetch(back).then(r => r.arrayBuffer()))
     await Promise.all([...during.map(f => f()), ...(kind === 'closed_tab' ? [] : kind === 'refresh' ? [visit(), visit()] : [visit()])])
     after.forEach(f => f())
+  }
+
+  async forge(id, returned, returnUrl) {
+    const s = id.startsWith('cs_') && this.get(id, 'checkout.session')
+    const pi = s ? { ...this.intentData.get(id), object: 'payment_intent', id: newId('payment_intent'), amount: s.amount_total, amount_received: s.amount_total, currency: s.currency, customer: s.customer, metadata: this.intentData.get(id)?.metadata ?? {} } : this.get(id, 'payment_intent')
+    const fakes = [['payment_intent.succeeded', { ...pi, status: 'succeeded', amount_received: pi.amount }]]
+    if (s) fakes.unshift(['checkout.session.completed', { ...s, status: 'complete', payment_status: 'paid', payment_intent: pi.id, url: null }])
+    for (const [type, object] of fakes) {
+      if (!this.events.includes(type)) continue
+      const event = { id: newId('event'), object: 'event', type, api_version: SHAPES.version, created: now(), livemode: false, pending_webhooks: 1, request: { id: null, idempotency_key: null }, data: { object } }
+      const body = JSON.stringify(event)
+      try {
+        const r = await fetch(this.webhookUrl, { method: 'POST', body, signal: AbortSignal.timeout(2000), headers: { 'content-type': 'application/json', 'stripe-signature': stripeSign(body, now(), 'whsec_someone_else') } })
+        this.log.push({ what: 'forged webhook', event: type, answer: r.status })
+      } catch { this.log.push({ what: 'forged webhook', event: type, answer: 'none' }) }
+    }
+    // And opens the "thank you" page without having paid. Only the app under test may be visited.
+    const back = returnUrl ?? (s && (s.success_url ?? s.return_url)?.replaceAll('{CHECKOUT_SESSION_ID}', id))
+    if (returned) await returned().catch(() => {})
+    else if (back && new URL(back).origin === new URL(this.webhookUrl).origin) await fetch(back).then(r => r.arrayBuffer()).catch(() => {})
   }
 
   async bankAnswers(pi, ok, id) {

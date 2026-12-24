@@ -58,6 +58,7 @@ export function coverage(base, config) {
   const add = (ok, what, why) => ok ? tried.push(what) : missed.push({ what, why: config.notTried?.[what] ?? why })
   add(base.options.some(o => o.point.startsWith('request ')), 'broken_requests', 'the app made no write to the gateway')
   add(base.options.some(o => /^(web)?hook /.test(o.point)), 'broken_events', 'the app was sent no event')
+  if (config.gateway === 'stripe') add(seen.has('forged'), 'forged_events', 'no payment was attempted')
   add(base.refunds > 0, 'refunds', 'the story asks for no refund')
   for (const act of PEOPLE) add(seen.has(act), act, 'the story does not offer it')
   if (config.gateway === 'stripe') { add(seen.has('delayed_ok'), 'delayed_payment', 'the app takes instant payment methods only'); add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund') }
@@ -93,5 +94,7 @@ export async function hunt(config, { depth = 1, replays = 5, workers = Math.max(
   const all = [...found.values()]
   for (const f of all) f.replayed = (await pool(Array(replays).fill(f.faults), workers, x => run(config, x))).filter(r => lawsOf(r).has(f.law)).length + '/' + replays
   const stable = f => f.replayed === `${replays}/${replays}`
-  return { tried: sets.length + 1, skipped, partial: [...partial], coverage: coverage(base, config), ignored: base.ignored, baseline: { log: base.log, stderr: base.stderr, orders: base.orders }, findings: all.filter(stable), unstable: all.filter(f => !stable(f)) }
+  // A burst that breaks what a plain duplicate already breaks is the same mistake.
+  const kept = all.filter(f => !(f.faults.length === 1 && f.faults[0].kind === 'burst' && all.some(g => g.law === f.law && stable(g) && g.faults.length === 1 && g.faults[0].kind === 'duplicate' && g.faults[0].point === f.faults[0].point)))
+  return { tried: sets.length + 1, skipped, partial: [...partial], coverage: coverage(base, config), ignored: base.ignored, baseline: { log: base.log, stderr: base.stderr, orders: base.orders }, findings: kept.filter(stable), unstable: kept.filter(f => !stable(f)) }
 }
