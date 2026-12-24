@@ -4,7 +4,7 @@ const db_ = () => mongo(DIR, URL_ + '/quickgpt')
 export default {
   name: 'Chatbot-AI', gateway: 'stripe', cwd: `${APP}/${DIR}`, command: ['node', 'server.js'], webhookPath: '/api/stripe',
   events: ['checkout.session.completed'],
-  env: () => ({ MONGODB_URI: URL_, JWT_SECRET: SECRET, GEMINI_API_KEY: 'x', IMAGEKIT_PUBLIC_KEY: 'x', IMAGEKIT_PRIVATE_KEY: 'x', IMAGEKIT_URL_ENDPOINT: 'https://example.com/x', EXCHANGE_RATE_API_KEY: 'x' }),
+  env: () => ({ MONGODB_URI: URL_, JWT_SECRET: SECRET, GEMINI_API_KEY: 'x', TAVILY_API_KEY: 'x', IMAGEKIT_PUBLIC_KEY: 'x', IMAGEKIT_PRIVATE_KEY: 'x', IMAGEKIT_URL_ENDPOINT: 'https://example.com/x', EXCHANGE_RATE_API_KEY: 'x' }),
   notTried: { last_item: 'credits do not run out', cancels_first: 'there is no order to cancel', edits_cart: 'there is no cart', two_tabs: 'buying twice adds credits twice, as it should', refunds: 'the app cannot refund' },
   async story({ app, pay, settled }) {
     const { db, id } = await db_(); users[app] = []
