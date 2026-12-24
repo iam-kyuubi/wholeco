@@ -97,3 +97,16 @@ test('a subscription: created by checkout, updated, cancelled, and matching the 
     const gone = await stripe.subscriptions.cancel(sub.id); valid(gone); assert.equal(gone.status, 'canceled')
   } finally { await c.stop() }
 })
+test('an older pinned API version gets the older subscription shape; prices are found by lookup key', async () => {
+  const { c, stripe } = await open({ prices: { price_pro: { currency: 'sar', unit_amount: 3000, recurring: { interval: 'month' }, lookup_key: 'pro' } } }, { apiVersion: '2024-06-20' })
+  try {
+    assert.deepEqual((await stripe.prices.list({ lookup_keys: ['pro'] })).data.map(p => p.id), ['price_pro'])
+    const s = await stripe.checkout.sessions.create({ mode: 'subscription', success_url: 'http://127.0.0.1/ok', line_items: [{ price: 'price_pro', quantity: 1 }] })
+    c.webhookUrl = null; await c.pay(s.id).catch(() => {})
+    const sub = await stripe.subscriptions.retrieve((await stripe.checkout.sessions.retrieve(s.id)).subscription), invoice = await stripe.invoices.retrieve(sub.latest_invoice)
+    assert.ok(sub.current_period_end > sub.current_period_start)
+    assert.deepEqual([sub.items.data[0].plan.id, invoice.subscription], ['price_pro', sub.id])
+    await stripe.subscriptions.cancel(sub.id)
+    assert.equal((await stripe.subscriptions.list()).data.length, 0); assert.equal((await stripe.subscriptions.list({ status: 'all' })).data.length, 1)
+  } finally { await c.stop() }
+})

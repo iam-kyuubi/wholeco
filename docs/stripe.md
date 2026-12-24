@@ -11,6 +11,7 @@
 | Coupons, on Checkout: percent or amount, on goods only | simulated, schema |
 | Tax rates on lines, inclusive and exclusive | simulated, schema. Rounding per line and rate is our choice |
 | Subscriptions by Checkout: first invoice and charge, update, cancel | simulated, schema |
+| Older pinned API versions (before 2025-03-31): billing period, `plan` on items, `invoice.subscription` | simulated, other differences between versions are not |
 | A renewal that fails, then Stripe cancels | simulated, shortened: the retries are not spread over days |
 | Cancellation from the Dashboard | simulated |
 | Signed webhooks, retries, idempotency keys | simulated |

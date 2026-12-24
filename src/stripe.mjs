@@ -83,12 +83,13 @@ export class StripeCompany extends Company {
   async handle(req, res) {
     let raw = ''; for await (const c of req) raw += c
     const url = new URL(req.url, 'http://x'), path = url.pathname, requestId = 'req_' + randomBytes(7).toString('hex')
-    const send = (status, body, extra = {}) => { res.writeHead(status, { 'content-type': 'application/json', 'request-id': requestId, 'stripe-version': SHAPES.version, ...extra }); res.end(JSON.stringify(body)) }
+    const send = (status, body, extra = {}) => { res.writeHead(status, { 'content-type': 'application/json', 'request-id': requestId, 'stripe-version': SHAPES.version, ...extra }); res.end(JSON.stringify(status < 300 ? this.legacy(body) : body)) }
     await sleep(LATENCY_MS)
     await this.atGate()
     try {
       const auth = req.headers.authorization ?? '', key = auth.startsWith('Basic ') ? Buffer.from(auth.slice(6), 'base64').toString().split(':')[0] : auth.replace(/^Bearer /, '')
       if (!/^(sk|rk)_test_/.test(key)) fail(/_live_/.test(key) ? 'wholeco accepts test keys only' : 'Invalid API Key provided', null, null, 401)
+      this.clientVersion = req.headers['stripe-version'] ?? this.clientVersion
       if (req.method === 'GET') return send(200, this.read(path, parseForm(url.search.slice(1))))
       const ending = req.method === 'DELETE' && path.match(/^\/v1\/subscriptions\/([^/]+)$/)
       if (ending) { const events = [], sub = this.endSubscription(ending[1], events); await this.emit(events, 'webhook'); return send(200, sub) }
@@ -138,7 +139,7 @@ export class StripeCompany extends Company {
   async emit(events, prefix) {
     const during = [], after = []
     for (const [type, object] of events) {
-      const event = this.put(make('event', { type, api_version: SHAPES.version, data: { object: structuredClone(object) }, pending_webhooks: 1, request: { id: null, idempotency_key: null } }))
+      const event = this.put(make('event', { type, api_version: SHAPES.version, data: { object: this.legacy(structuredClone(object)) }, pending_webhooks: 1, request: { id: null, idempotency_key: null } }))
       if (!this.events.includes(type)) continue
       const hook = this.point(`${prefix} ${type}`), go = () => this.deliver(type, event, hook)
       // A placed overlap happens before the customer is back, so nothing else calls the gateway meanwhile.
@@ -151,13 +152,33 @@ export class StripeCompany extends Company {
   }
   payload(event, data) { return JSON.stringify(data) }
 
+  // Stripe answers in the API version the caller pins, and its libraries pin one. Before 2025-03-31 (basil)
+  // the billing period sat on the subscription, items carried a plan, and an invoice named its subscription.
+  legacy(value) {
+    if (!(this.clientVersion < '2025-03-31')) return value
+    const walk = o => {
+      if (!o || typeof o !== 'object') return o
+      if (Array.isArray(o)) return o.map(walk)
+      const out = Object.fromEntries(Object.entries(o).map(([k, v]) => [k, walk(v)]))
+      if (o.object === 'subscription') Object.assign(out, { current_period_start: o.items.data[0]?.current_period_start, current_period_end: o.items.data[0]?.current_period_end })
+      if (o.object === 'subscription_item' && o.price) out.plan = { id: o.price.id, object: 'plan', active: true, amount: o.price.unit_amount, currency: o.price.currency, interval: o.price.recurring?.interval, interval_count: o.price.recurring?.interval_count ?? 1, product: o.price.product, nickname: o.price.nickname ?? null, metadata: {} }
+      if (o.object === 'invoice') out.subscription = o.parent?.subscription_details?.subscription ?? null
+      return out
+    }
+    return walk(value)
+  }
+
   read(path, q) {
     const items = path.match(/^\/v1\/checkout\/sessions\/([^/]+)\/line_items$/)
     if (items) { this.get(items[1], 'checkout.session'); return this.page(path, this.lines.get(items[1]), q) }
     if (LISTS[path]) {
       const [kind, filters] = LISTS[path]
-      for (const k of Object.keys(q)) if (![...filters, 'limit', 'expand', 'starting_after'].includes(k)) this.missing(`GET ${path}?${k}`)
-      return this.page(path, this.all(kind).filter(o => filters.every(f => q[f] === undefined || String(o[f]) === q[f])), q)
+      const extra = kind === 'price' ? ['lookup_keys'] : []
+      for (const k of Object.keys(q)) if (![...filters, ...extra, 'limit', 'expand', 'starting_after'].includes(k)) this.missing(`GET ${path}?${k}`)
+      const keys = q.lookup_keys && list(q.lookup_keys)
+      // Stripe leaves cancelled subscriptions out of a list unless the status asks for them.
+      const status = o => kind !== 'subscription' || q.status === 'all' || (q.status ? o.status === q.status : o.status !== 'canceled')
+      return this.page(path, this.all(kind).filter(o => status(o) && (!keys || keys.includes(o.lookup_key)) && filters.every(f => (kind === 'subscription' && f === 'status') || q[f] === undefined || String(o[f]) === q[f])), q)
     }
     const id = GETS.map(re => path.match(re)?.[1]).find(Boolean)
     if (!id) this.missing(`GET ${path.replace(/\/[a-z]+_[^/]+/g, '/{id}')}`)
