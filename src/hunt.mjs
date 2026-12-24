@@ -1,5 +1,7 @@
 import { spawn, execFile } from 'node:child_process'
 import net from 'node:net'
+import { delimiter } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { availableParallelism } from 'node:os'
 import { Company, SECRET, sleep } from './company.mjs'
 import { StripeCompany, API_KEY, WEBHOOK_SECRET } from './stripe.mjs'
@@ -18,6 +20,8 @@ const kill = (c, wrapped, group) => new Promise(r => {
 // Test values replace whatever keys the developer's own shell holds.
 const stripeEnv = url => ({
   WHOLECO_STRIPE_URL: url, STRIPE_API_BASE: url, STRIPE_SECRET_KEY: API_KEY, STRIPE_API_KEY: API_KEY, STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
+  // The same redirect for a Python app.
+  PYTHONPATH: [fileURLToPath(new URL('./python', import.meta.url)), process.env.PYTHONPATH].filter(Boolean).join(delimiter),
   NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${new URL('./redirect.mjs', import.meta.url).href}`.trim(),
 })
 

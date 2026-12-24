@@ -16,6 +16,16 @@ jobs:
         with: { node-version: 24 }
       - run: npm ci --ignore-scripts
       - run: node --test test/${{ matrix.file }}.test.mjs
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts
+      - run: pip install --quiet stripe requests
+      - run: node --test test/python.test.mjs
   corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 10
