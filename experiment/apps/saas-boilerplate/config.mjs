@@ -16,22 +16,27 @@ const call = async (b, app, name, input) => {
 }
 export default {
   name: 'saas-boilerplate', gateway: 'stripe', cwd: APP, command: NEXT, helpers: true, workers: 2, health: '/api/health', webhookPath: '/api/stripe/webhook',
-  events: ['checkout.session.completed', 'checkout.session.async_payment_succeeded'],
-  prices: { price_credits1000: { currency: 'usd', unit_amount: 1000 } },
-  env: ({ app }) => ({ NODE_ENV: 'production', BETTER_AUTH_SECRET: SECRET, BETTER_AUTH_URL: app, NEXT_PUBLIC_APP_URL: app, TRUST_PROXY: 'none', STRIPE_WEBHOOK_SECRET: 'whsec_wholeco_test', STRIPE_PRICE_CREDITS_1000: 'price_credits1000' }),
-  notTried: { last_item: 'credits do not run out', cancels_first: 'there is no order to cancel', edits_cart: 'there is no cart', two_tabs: 'a second click within a minute gets the same session, and a later one is a new purchase', refunds: 'the app cannot refund' },
-  async story({ app, pay, settled }) {
+  events: ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'invoice.paid', 'invoice.payment_failed', 'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted', 'customer.subscription.trial_will_end'],
+  prices: { price_ent_m: { currency: 'usd', unit_amount: 9900, recurring: { interval: 'month', interval_count: 1 } } },
+  env: ({ app }) => ({ NODE_ENV: 'production', BETTER_AUTH_SECRET: SECRET, BETTER_AUTH_URL: app, NEXT_PUBLIC_APP_URL: app, TRUST_PROXY: 'none', STRIPE_WEBHOOK_SECRET: 'whsec_wholeco_test', STRIPE_PRICE_ENTERPRISE_MONTHLY: 'price_ent_m' }),
+  notTried: { last_item: 'a plan does not run out', cancels_first: 'there is no order to cancel before paying', edits_cart: 'there is no cart', refunds: 'the app cannot refund' },
+  async story({ app, pay, does, settled }) {
     orgs[app] = []
     for (let i = 0; i < 2; i++) {
       const u = uid(), o = uid(), token = uid(), b = new Browser(app); orgs[app].push(o)
       await sql(`insert into "user"(id,name,email,email_verified,onboarding_completed) values('${u}','A','${u}@example.com',true,true); insert into organization(id,name,slug) values('${o}','W','${o}'); insert into organization_member(id,user_id,organization_id,role) values('${u}','${u}','${o}','owner'); insert into session(id,user_id,token,expires_at,active_organization_id) values('${u}','${u}','${token}',now()+interval '1 day','${o}')`)
       b.jar['better-auth.session_token'] = encodeURIComponent(`${token}.${createHmac('sha256', SECRET).update(token).digest('base64')}`)
-      const r = await insist(() => call(b, app, 'startPackCheckoutAction', { orgId: o, packId: 'credits-1000' }))
+      const open = () => insist(() => call(b, app, 'startCheckoutAction', { orgId: o, planId: 'enterprise', interval: 'monthly' }))
+      const r = await open()
       if (!r.ok) { console.error(r.status, JSON.stringify(r.body).slice(0, 400)); continue } // the customer gives up, unpaid
+      // A second tab, opened more than a minute later: the app keeps one session only within the same minute.
+      let again
+      if (!i && does('two_tabs')) { await new Promise(ok => setTimeout(ok, 61000)); again = await open() }
       await pay(r.body.href)
+      if (again?.ok && again.body.href !== r.body.href) await pay(again.body.href)
     }
     await settled()
   },
-  // A purchase is the credit line the app writes for a session; there is no order row before that.
-  orders: async ({ app }) => (await rows(`select o.id, count(l.id)::int n, coalesce(array_agg(l.reference_id) filter (where l.id is not null), '{}') s from organization o left join ai_credit_ledger l on l.organization_id=o.id and l.reason='credit_pack' where o.id in (${orgs[app].map(i => `'${i}'`)}) group by o.id`)).map(x => ({ ref: x.id, ...(x.n && { payment: x.s }), total: 1000, status: x.n ? 'paid' : 'pending', fulfilled: x.n })),
+  // The plan is given by the workspace's row while its status is live (plans.ts, isLiveStatus and effectivePlan).
+  orders: async ({ app }) => (await rows(`select o.id, s.status, s.plan_id plan, s.stripe_subscription_id sub from organization o left join subscription s on s.organization_id=o.id where o.id in (${orgs[app].map(i => `'${i}'`)})`)).map(x => ({ ref: x.id, ...(x.sub && { payment: x.sub }), total: 9900, status: x.sub && x.plan !== 'free' && ['active', 'trialing', 'past_due'].includes(x.status) ? 'paid' : 'pending' })),
 }
