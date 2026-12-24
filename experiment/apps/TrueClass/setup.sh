@@ -27,3 +27,5 @@ export NEXT_TELEMETRY_DISABLED=1 HUSKY=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 corepack enable
 pnpm install --frozen-lockfile || pnpm install
 pnpm build
+# A MongoDB driver for the test story only, in its own folder, since pnpm does not expose the app's.
+npm install --prefix .wholeco --no-save mongodb@6 && echo "{}" > .wholeco/package.json

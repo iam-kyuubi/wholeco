@@ -16,7 +16,7 @@ export default {
   env: () => ({ NODE_ENV: 'production', MONGO_URL: 'mongodb://127.0.0.1:27017/payload' }),
   notTried: { last_item: 'a course does not run out', cancels_first: 'there is no order to cancel', edits_cart: 'there is no cart', refunds: 'the app cannot refund' },
   async story({ app, pay, does, settled }) {
-    const { db, id } = await mongo('.', 'mongodb://127.0.0.1:27017/payload'), course = id(), at = new Date(); buyers[app] = []
+    const { db, id } = await mongo('.wholeco', 'mongodb://127.0.0.1:27017/payload'), course = id(), at = new Date(); buyers[app] = []
     await db.collection('courses').insertOne({ _id: course, title: 'Algebra', slug: `algebra-${course}`, price: 49, _status: 'published', createdAt: at, updatedAt: at })
     for (let i = 0; i < 2; i++) {
       const { b, id: user } = await signedIn(app); buyers[app].push(user)
