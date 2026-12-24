@@ -1,12 +1,14 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { APP, Browser, insist, must, NEXT, rows, sql, uid } from '../../help.mjs'
 const users = {}, SECRET = 'x'.repeat(40)
-// The id the browser sends to run a server action, read from the build.
+// The id the browser sends to run a server action, read from the script the build gives the browser.
 const action = name => {
-  const all = JSON.parse(readFileSync(`${APP}/.next/server/server-reference-manifest.json`, 'utf8')).node
-  const id = Object.keys(all).find(k => all[k].exportedName === name || Object.values(all[k].workers).some(w => w.exportedName === name))
-  if (!id) throw new Error(`no server action ${name}: ${JSON.stringify(all).slice(0, 1500)}`)
-  return id
+  const dir = `${APP}/.next/static/chunks`
+  for (const f of readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.js'))) {
+    const id = new RegExp(`"([0-9a-f]{40,44})",[\\w$.]+,void 0,[\\w$.]+,"${name}"`).exec(readFileSync(`${dir}/${f}`, 'utf8'))?.[1]
+    if (id) return id
+  }
+  throw new Error(`no server action ${name}`)
 }
 // What the action returned is the second line of the answer.
 const call = async (b, app, path, name, ...args) => {
