@@ -10,7 +10,7 @@ const action = name => {
   return found
 }
 const call = async (b, app, name, input) => {
-  const r = await b.go('/settings/billing', { method: 'POST', body: JSON.stringify([input]), headers: { 'next-action': action(name), 'content-type': 'text/plain;charset=UTF-8', accept: 'text/x-component', origin: app } })
+  const r = await b.go('/en/settings/billing', { method: 'POST', body: JSON.stringify([input]), headers: { 'next-action': action(name), 'content-type': 'text/plain;charset=UTF-8', accept: 'text/x-component', origin: app } })
   const line = String(r.body).split('\n').find(l => l.startsWith('1:{')), body = line && JSON.parse(line.slice(2))
   return body?.success ? { ...r, ok: true, body: body.data } : { ...r, ok: false, body: body ?? r.body }
 }
