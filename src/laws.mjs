@@ -11,6 +11,7 @@ export const LAWS = {
   live_order_is_paid: 'An order is never marked paid without a payment',
   never_oversold: 'Nothing is sold twice when only one is left',
   refund_is_recorded: 'A refunded order does not stay ready to deliver',
+  ended_subscription_has_no_access: 'Access ends when the subscription ends',
 }
 export function judge(company, orders, returns = [], units) {
   const broken = [], add = (law, order, detail) => broken.push({ law, order, detail })
@@ -24,7 +25,10 @@ export function judge(company, orders, returns = [], units) {
     const captured = pays.reduce((a, p) => a + p.amount, 0), refunded = pays.reduce((a, p) => a + company.refunded(p.id), 0)
     const outside = pays.some(p => company.outside?.has(p.id))
     const live = order && LIVE.has(order.status)
-    if (captured > refunded && !live) add('paid_order_is_live', ref, { held: captured - refunded, order: order?.status ?? 'missing' })
+    // The money of an ended subscription bought the time already used, so only the access is judged.
+    const over = pays.length > 0 && pays.every(p => p.ended)
+    if (over && live && order.status !== 'returned') add('ended_subscription_has_no_access', ref, { order: order.status })
+    if (captured > refunded && !live && !over) add('paid_order_is_live', ref, { held: captured - refunded, order: order?.status ?? 'missing' })
     if (order && captured - refunded > order.total) add('charged_once', ref, { captured, total: order.total })
     // One unit of slack for rounding. A refund explains a smaller amount, and an order made twice is already reported as such.
     if (live && captured > 0 && !refunded && !(order.fulfilled > 1) && order.total - captured > 1) add('paid_in_full', ref, { captured, total: order.total })

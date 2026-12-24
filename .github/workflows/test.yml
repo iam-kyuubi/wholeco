@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        file: [all, redirect, pairs, stripe, stripe-fragile, stripe-sturdy]
+        file: [all, redirect, pairs, stripe, stripe-fragile, stripe-sturdy, subscription]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

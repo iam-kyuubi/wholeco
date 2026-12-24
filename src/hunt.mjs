@@ -26,7 +26,7 @@ const ACT = /^customer (?!return#)(\w+)#/
 // One run: fresh company, fresh app, the same customer story, one set of faults.
 export async function run(config, faults = []) {
   const stripe = config.gateway === 'stripe'
-  const company = await (stripe ? new StripeCompany({ faults, events: config.events, prices: config.prices }) : new Company({ faults })).start(), port = await freePort(), app = `http://127.0.0.1:${port}`
+  const company = await (stripe ? new StripeCompany({ faults, events: config.events, prices: config.prices, coupons: config.coupons }) : new Company({ faults })).start(), port = await freePort(), app = `http://127.0.0.1:${port}`
   company.webhookUrl = app + (config.webhookPath ?? '/webhooks')
   config.meet?.(company)
   const [cmd, ...args] = config.command
@@ -66,7 +66,7 @@ export function coverage(base, config) {
   if (config.gateway === 'stripe') add(seen.has('forged'), 'forged_events', 'no payment was attempted')
   add(base.refunds > 0, 'refunds', 'the story asks for no refund')
   for (const act of PEOPLE) add(seen.has(act), act, 'the story does not offer it')
-  if (config.gateway === 'stripe') { add(seen.has('delayed_ok'), 'delayed_payment', 'the app takes instant payment methods only'); add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund') }
+  if (config.gateway === 'stripe') { add(seen.has('delayed_ok'), 'delayed_payment', 'the app takes instant payment methods only'); add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund'); if (seen.has('renewal_fails')) tried.push('subscription_end') }
   return { tried, missed }
 }
 const lawsOf = r => new Set(r.broken.map(b => b.law))

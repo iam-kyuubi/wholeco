@@ -48,7 +48,7 @@ test('money rules: capture, cancel, refund limits, declines, unknown parameters'
     await refuses(stripe.paymentIntents.cancel(pi.id), 'payment_intent_unexpected_state')
     await refuses(stripe.paymentIntents.create({ amount: 900, currency: 'sar', confirm: true, payment_method: 'pm_card_chargeDeclined' }), 'card_declined')
     await refuses(stripe.customers.create({ nope: 1 }), 'parameter_unknown'); await refuses(stripe.paymentIntents.retrieve('pi_0'), 'resource_missing')
-    await assert.rejects(stripe.subscriptions.list(), /does not simulate/); assert.equal(c.unsupported.size, 1)
+    await assert.rejects(stripe.payouts.list(), /does not simulate/); assert.equal(c.unsupported.size, 1)
   } finally { await c.stop() }
 })
 test('retries: one key means one refund, a changed body is refused, a saved 500 stays a 500', async () => {
@@ -75,3 +75,25 @@ test('webhooks pass the official signature check and retry with the same event I
 })
 test('live keys are refused', async () => { const { c } = await open(); try { const r = await fetch(c.url + '/v1/customers', { headers: { authorization: 'Bearer ' + ['sk', 'live', 'x'].join('_') } }); assert.equal(r.status, 401) } finally { await c.stop() } })
 test('form parser', () => { assert.equal(JSON.stringify(parseForm('a[0][b]=1&a[1][b]=2&c[]=x&c[]=y')), '{"a":{"0":{"b":"1"},"1":{"b":"2"}},"c":{"0":"x","1":"y"}}'); parseForm('__proto__[x]=1'); assert.equal({}.x, undefined) })
+test('coupons and tax rates change the total the way the schema describes them', async () => {
+  const { c, stripe } = await open({ coupons: { TEN: { percent_off: 10 } } })
+  try {
+    const vat = await stripe.taxRates.create({ display_name: 'VAT', percentage: 15, inclusive: false }), incl = await stripe.taxRates.create({ display_name: 'VAT in', percentage: 15, inclusive: true })
+    const off = await stripe.coupons.create({ amount_off: 100, currency: 'sar' }); [vat, incl, off].forEach(valid)
+    const make = (rate, coupon) => stripe.checkout.sessions.create({ mode: 'payment', success_url: 'http://127.0.0.1/ok', line_items: [{ ...line, tax_rates: [rate] }], discounts: [{ coupon }] })
+    const a = await make(vat.id, 'TEN'), b = await make(incl.id, off.id); [a, b].forEach(valid)
+    assert.deepEqual([a.amount_total, a.total_details.amount_discount, a.total_details.amount_tax], [1035, 100, 135])
+    assert.deepEqual([b.amount_total, b.total_details.amount_tax], [900, 117])
+  } finally { await c.stop() }
+})
+test('a subscription: created by checkout, updated, cancelled, and matching the schema', async () => {
+  const { c, stripe } = await open({ events: ['customer.subscription.deleted'] })
+  try {
+    const s = await stripe.checkout.sessions.create({ mode: 'subscription', success_url: 'http://127.0.0.1/ok', subscription_data: { metadata: { order: '1' } }, line_items: [{ quantity: 1, price_data: { currency: 'sar', unit_amount: 3000, recurring: { interval: 'month' }, product_data: { name: 'Pro' } } }] })
+    c.webhookUrl = null; await c.pay(s.id).catch(() => {})
+    const done = await stripe.checkout.sessions.retrieve(s.id, { expand: ['subscription.latest_invoice'] }), sub = await stripe.subscriptions.retrieve(done.subscription.id), invoice = await stripe.invoices.retrieve(sub.latest_invoice)
+    assert.deepEqual([done.payment_status, sub.status, sub.metadata.order, invoice.status, c.payments.length], ['paid', 'active', '1', 'paid', 1]);[sub, invoice, ...sub.items.data].forEach(valid)
+    assert.equal((await stripe.subscriptions.update(sub.id, { cancel_at_period_end: true })).cancel_at_period_end, true)
+    const gone = await stripe.subscriptions.cancel(sub.id); valid(gone); assert.equal(gone.status, 'canceled')
+  } finally { await c.stop() }
+})
