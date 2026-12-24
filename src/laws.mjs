@@ -1,6 +1,7 @@
 // What must be true once events settle. Amounts are integers in the smallest currency unit.
 const LIVE = new Set(['paid', 'fulfilled', 'returned'])
 export const LAWS = {
+  app_stays_up: 'The app keeps running whatever arrives',
   paid_order_is_live: 'Every captured payment has a live order, or is refunded in full',
   charged_once: 'A customer is never charged more than the order total',
   return_refunded_once: 'A return is never refunded twice',

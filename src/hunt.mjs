@@ -46,7 +46,12 @@ export async function run(config, faults = []) {
     const orders = await config.orders({ app })
     company.resolve(orders)
     return { orders, paid: company.payments.length, refunds: company.refunds.length, faults, broken: judge(company, orders, returns, units), options: company.points.flatMap(point => (ACT.exec(point)?.slice(1) ?? company.kinds(point)).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
-  } catch (e) { if (config.keepStderr) e.app = err; throw e
+  } catch (e) {
+    // A fault that takes the whole app down is a result, not a reason to stop the hunt.
+    for (let i = 0; i < 20 && child.exitCode === null && child.signalCode === null; i++) await sleep(25)
+    if (faults.length && (child.exitCode !== null || child.signalCode !== null))
+      return { faults, broken: [{ law: 'app_stays_up', order: '-', detail: {} }], options: [], unsupported: company.unsupported ? [...company.unsupported] : [], log: company.log, stderr: err }
+    if (config.keepStderr) e.app = err; throw e
   } finally { await kill(child, cmd !== 'node', config.helpers); await company.stop() }
 }
 

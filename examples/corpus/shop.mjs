@@ -15,7 +15,7 @@ async function fulfil(sessionId) {
 http.createServer(async (q, s) => {
   let raw = ''; for await (const c of q) raw += c
   const end = (code, body = {}) => { s.writeHead(code, { 'content-type': 'application/json' }); s.end(JSON.stringify(body)) }, url = new URL(q.url, APP_URL)
-  try {
+  const handle = async () => {
     if (url.pathname === '/checkout') {
       const { ref, total } = JSON.parse(raw), o = orders.get(ref) ?? { ref, total, status: 'pending', fulfilled: 0 }
       orders.set(ref, o)
@@ -29,6 +29,7 @@ http.createServer(async (q, s) => {
     if (url.pathname === '/webhooks') {
       let event
       if (BUG === 'no_signature_check') event = JSON.parse(raw)
+      else if (BUG === 'crashes_on_bad_signature') event = stripe.webhooks.constructEvent(raw, q.headers['stripe-signature'], STRIPE_WEBHOOK_SECRET)
       else try { event = stripe.webhooks.constructEvent(raw, q.headers['stripe-signature'], STRIPE_WEBHOOK_SECRET) } catch { return end(400) }
       const x = event.data.object
       if (/^checkout\.session\.(completed|async_payment_succeeded)$/.test(event.type) && BUG !== 'return_page_only') {
@@ -47,5 +48,8 @@ http.createServer(async (q, s) => {
     if (url.pathname === '/reconcile') { for (const o of orders.values()) if (!o.fulfilled && o.session && BUG !== 'return_page_only') await fulfil(o.session); return end(200) }
     if (url.pathname === '/orders') return end(200, [...orders.values()])
     end(200)
-  } catch (e) { end(502, { error: String(e) }) }
+  }
+  // The mistake: an error thrown here is never caught, as with an async Express 4 handler.
+  if (BUG === 'crashes_on_bad_signature') await handle()
+  else await handle().catch(e => end(502, { error: String(e) }))
 }).listen(PORT, '127.0.0.1')

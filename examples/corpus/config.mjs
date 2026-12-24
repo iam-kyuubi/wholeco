@@ -25,4 +25,5 @@ export const CORPUS = {
   check_then_act: 'fulfilled_once', ships_every_time: 'fulfilled_once',
   return_page_only: 'paid_order_is_live', new_page_every_time: 'charged_once',
   refund_without_key: 'return_refunded_once', ignores_refunds: 'refund_is_recorded',
+  crashes_on_bad_signature: 'app_stays_up',
 }
