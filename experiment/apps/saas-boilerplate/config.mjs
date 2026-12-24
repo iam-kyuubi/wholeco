@@ -11,7 +11,7 @@ const action = name => {
 }
 const call = async (b, app, name, input) => {
   const r = await b.go('/en/settings/billing', { method: 'POST', body: JSON.stringify([input]), headers: { 'next-action': action(name), 'content-type': 'text/plain;charset=UTF-8', accept: 'text/x-component', origin: app } })
-  const line = String(r.body).split('\n').find(l => l.startsWith('1:{')), body = line && JSON.parse(line.slice(2))
+  const line = String(r.body).split('\n').find(l => /^\w+:\{"success"/.test(l)), body = line && JSON.parse(line.slice(line.indexOf(':') + 1))
   return body?.success ? { ...r, ok: true, body: body.data } : { ...r, ok: false, body: body ?? r.body }
 }
 export default {
@@ -28,7 +28,7 @@ export default {
       b.jar['better-auth.session_token'] = encodeURIComponent(`${token}.${createHmac('sha256', SECRET).update(token).digest('base64')}`)
       const open = () => insist(() => call(b, app, 'startCheckoutAction', { orgId: o, planId: 'enterprise', interval: 'monthly' }))
       const r = await open()
-      if (!r.ok) { console.error(r.status, JSON.stringify(r.body).slice(0, 400)); continue } // the customer gives up, unpaid
+      if (!r.ok) { console.error(r.status, JSON.stringify(r.body).slice(0, 1500)); continue } // the customer gives up, unpaid
       // A second tab, opened more than a minute later: the app keeps one session only within the same minute.
       let again
       if (!i && does('two_tabs')) { await new Promise(ok => setTimeout(ok, 61000)); again = await open() }

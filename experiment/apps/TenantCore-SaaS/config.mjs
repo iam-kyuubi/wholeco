@@ -12,17 +12,17 @@ export default {
       const u = uid(), o = uid(), b = new Browser(app); orgs[app].push(o)
       await sql(`insert into "User"(id,email,"passwordHash") values('${u}','${u}@example.com','x'); insert into "Organization"(id,name,slug) values('${o}','W','${o}'); insert into "Membership"(id,role,"userId","organizationId") values('${u}','OWNER','${u}','${o}'); insert into "Subscription"(id,"organizationId",plan,status,"updatedAt") values('${u}','${o}','FREE','ACTIVE',now())`)
       b.jar.rd_session = jwt({ userId: u }, SECRET)
-      // The billing page's own "Upgrade to Pro" form, posted as a browser without scripts posts it.
+      // The billing page's own "Upgrade to Pro" button: the action id is read from the page, then called as the browser calls it.
       const open = () => insist(async () => {
         const page = await b.go(`/dashboard/${o}/billing`)
         const form = String(page.body).split('<form').find(f => f.includes('Upgrade to Pro'))?.split('</form>')[0]
-        if (!form) return { ok: false, status: page.status, body: String(page.body).slice(0, 300) }
-        const data = new FormData()
-        for (const [tag] of form.matchAll(/<input[^>]*>/g)) data.append(tag.match(/name="([^"]*)"/)[1], (tag.match(/value="([^"]*)"/)?.[1] ?? '').replaceAll('&quot;', '"').replaceAll('&amp;', '&'))
-        const r = await b.go(`/dashboard/${o}/billing`, { method: 'POST', body: data, headers: { origin: app } })
-        return { ...r, ok: !!r.location?.includes('/pay/') }
+        const id = form?.replaceAll('&quot;', '"').match(/"id":"([0-9a-f]+)"/)?.[1]
+        if (!id) return { ok: false, status: page.status, body: String(form ?? page.body).slice(0, 600) }
+        const r = await fetch(`${app}/dashboard/${o}/billing`, { method: 'POST', redirect: 'manual', body: JSON.stringify([o, 'PRO']), headers: { 'next-action': id, 'content-type': 'text/plain;charset=UTF-8', accept: 'text/x-component', origin: app, cookie: `rd_session=${b.jar.rd_session}` } })
+        const to = r.headers.get('x-action-redirect')?.split(';')[0] ?? r.headers.get('location')
+        return { ok: !!to?.includes('/pay/'), status: r.status, location: to, body: (await r.text()).slice(0, 600) }
       })
-      const r = await open(); if (!r.ok) { console.error(r.status, r.location, String(r.body).slice(0, 300)); continue } // the customer gives up, unpaid
+      const r = await open(); if (!r.ok) { console.error(r.status, r.location, String(r.body).slice(0, 600)); continue } // the customer gives up, unpaid
       const again = !i && does('two_tabs') && await open()
       await pay(r.location); if (again?.ok) await pay(again.location)
     }
