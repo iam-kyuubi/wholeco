@@ -48,7 +48,7 @@ test('a broken app is an error, not a pass', async () => { await assert.rejects(
 test('a refund the shop recorded is not a loss, even if the person who asked saw an error', () => {
   const co = n => ({ payments: [{ id: 'a', order_ref: '1', amount: 100 }], refunds: Array(n).fill({ payment_id: 'a', amount: 40 }), refunded: () => 40 * n })
   const laws = (n, order) => judge(co(n), [{ ref: '1', total: 100, ...order }]).map(b => b.law)
-  assert.deepEqual([laws(1, { status: 'returned' }), laws(1, { status: 'paid', refunded: 40 }), laws(1, { status: 'paid' }), laws(2, { status: 'returned' })], [[], [], ['return_refunded_once'], ['return_refunded_once']])
+  assert.deepEqual([laws(1, { status: 'returned' }), laws(1, { status: 'paid', refunded: 40 }), laws(1, { status: 'paid' }), laws(2, { status: 'returned' })], [[], [], ['refund_is_recorded'], ['return_refunded_once']])
 })
 test('every law can fire', () => {
   const co = (payments, refunds = []) => ({ payments, refunded: id => refunds.filter(r => r[0] === id).reduce((a, r) => a + r[1], 0) }), p = (id = 'a') => ({ id, order_ref: '1', amount: 100 }), o = (status = 'paid') => [{ ref: '1', total: 100, status }], ret = [{ ref: '1', amount: 40 }]

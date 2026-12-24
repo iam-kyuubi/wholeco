@@ -54,7 +54,8 @@ const scenario = async (base, which) => {
 }
 try {
   const base = (await import(`./apps/${name}/config.mjs`)).default
-  for (const which of ['duplicate', 'concurrent-duplicate', 'out-of-order', 'retry-after-timeout', 'stale-timestamp', 'bad-signature']) out.scenarios.push(await scenario(base, which).catch(e => ({ name: which, error: inspect(e), app: e.app })))
+  const repeats = Array(+process.env.CHAOS_REPEATS || 0).fill('concurrent-duplicate')
+  for (const which of [...repeats, 'duplicate', 'concurrent-duplicate', 'out-of-order', 'retry-after-timeout', 'stale-timestamp', 'bad-signature']) out.scenarios.push(await scenario(base, which).catch(e => ({ name: which, error: inspect(e), app: e.app })))
 } catch (e) { out.error = inspect(e) }
 mkdirSync('out', { recursive: true }); writeFileSync('out/result.json', JSON.stringify(out, null, 1))
 console.log('finished'); process.exit()

@@ -39,7 +39,7 @@ jobs:
         run: mkdir -p out && cd target && date +%s > ../out/start && (bash -e ../experiment/apps/${{ matrix.app }}/setup.sh > ../out/setup.log 2>&1; echo $? > ../out/setup.code; date +%s > ../out/end) || true
       - name: Hunt
         timeout-minutes: 18
-        env: { PAIRS: "${{ inputs.pairs && '1' || '' }}" }
+        env: { CHAOS_REPEATS: 9, PAIRS: "${{ inputs.pairs && '1' || '' }}" }
         run: |
           if [ "${{ inputs.chaos }}" != true ]; then node experiment/run.mjs ${{ matrix.app }}; exit; fi
           git init -q chaos && cd chaos && git fetch -q --depth 1 https://github.com/sebbers/webhook-chaos c05b47efcaec9a3913ff005644aa0bccc055761e && git checkout -q FETCH_HEAD

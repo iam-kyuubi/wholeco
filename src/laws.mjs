@@ -8,7 +8,7 @@ export const LAWS = {
   fulfilled_once: 'An order is never delivered twice',
   live_order_is_paid: 'An order is never marked paid without a payment',
   never_oversold: 'Nothing is sold twice when only one is left',
-  refund_is_recorded: 'An order refunded in full does not stay ready to deliver',
+  refund_is_recorded: 'A refunded order does not stay ready to deliver',
 }
 export function judge(company, orders, returns = [], units) {
   const broken = [], add = (law, order, detail) => broken.push({ law, order, detail })
@@ -30,9 +30,11 @@ export function judge(company, orders, returns = [], units) {
     const due = Math.min(captured, returns.filter(r => r.ref === ref).reduce((a, r) => a + r.amount, 0))
     // Refunding a duplicate capture or a dead order is a repair, so only judge returns on a single live capture.
     // The person who asked may have seen an error while the shop went on to record the refund correctly. That is not a loss.
-    const known = Math.max(due, order?.refunded ?? 0, order?.status === 'returned' && (company.refunds ?? []).filter(r => pays.some(p => p.id === r.payment_id)).length === 1 ? refunded : 0)
+    const once = (company.refunds ?? []).filter(r => pays.some(p => p.id === r.payment_id)).length === 1
+    const known = Math.max(due, order?.refunded ?? 0, order?.status === 'returned' && once ? refunded : 0)
     if (outside && live && order.status !== 'returned' && refunded >= captured && !(order.refunded >= captured)) add('refund_is_recorded', ref, { order: order.status, refunded })
-    if (live && !outside && pays.length === 1 && refunded > known) add('return_refunded_once', ref, { due, refunded })
+    // One refund that the shop knows nothing about is not a double refund, but the order still looks ready to send.
+    if (live && !outside && pays.length === 1 && refunded > known) once && !due ? add('refund_is_recorded', ref, { order: order.status, refunded }) : add('return_refunded_once', ref, { due, refunded })
     if (due > refunded) add('return_is_refunded', ref, { due, refunded })
   }
   return broken
