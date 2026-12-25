@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { hunt, run, coverage } from './hunt.mjs'
 import { agentRun } from './agent.mjs'
+import { fix } from './fix.mjs'
 import { html, markdown, compare, cause, detail, isRare } from './report.mjs'
 import { LAWS } from './laws.mjs'
 const HELP = `wholeco setup                                              instructions for a coding agent
@@ -13,6 +14,7 @@ wholeco hunt    [--config f] [--depth 2] [--out r.json]    find failures in your
 wholeco replay  <number> --from r.json [--config f]        repeat one failure
 wholeco report  --from r.json [--lang ar] [--out r.html]   report for a client
 wholeco check   --base base.json --from r.json             pull request check
+wholeco fix     <number> --from r.json [--config f] -- <command>   let a coding agent repair one finding
 wholeco agent   -- <command>                               let an agent run the company`
 const { values: v, positionals: [cmd, ...rest] } = parseArgs({ allowPositionals: true, options: { config: { type: 'string', default: 'wholeco.config.mjs' }, depth: { type: 'string', default: '1' }, out: { type: 'string' }, from: { type: 'string' }, base: { type: 'string' }, lang: { type: 'string', default: 'en' } } })
 if (v.depth !== '1' && v.depth !== '2') { console.error('--depth is 1 or 2'); process.exit(2) }
@@ -47,6 +49,10 @@ else if (cmd === 'try') {
   need('from'); const r = json(v.from), out = v.out ?? 'report.html'; writeFileSync(out, html(r, r.name, v.lang)); console.log(out)
 } else if (cmd === 'check') {
   need('base', 'from'); const d = compare(json(v.base), json(v.from)); console.log(markdown(d)); process.exitCode = d.added.length ? 1 : 0
+} else if (cmd === 'fix' && rest.length > 1) {
+  need('from'); const report = json(v.from), f = report.findings[rest[0] - 1]; if (!f) { console.error('No such finding'); process.exit(2) }
+  const r = await fix(await config(), report, f, rest.slice(1), { configFile: resolve(v.config) })
+  console.log(r.verdict.toUpperCase().replaceAll('_', ' '), r.added?.length ? r.added : ''); process.exitCode = r.verdict === 'fixed' ? 0 : 1
 } else if (cmd === 'agent' && rest.length) {
   const r = await agentRun(rest); console.log(r.passed ? 'PASSED' : 'FAILED', r.broken); process.exitCode = r.passed ? 0 : 1
 } else { console.log(HELP); process.exitCode = cmd ? 2 : 0 }
