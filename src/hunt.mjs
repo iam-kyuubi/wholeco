@@ -29,14 +29,15 @@ const stripeEnv = url => ({
 const ACT = /^customer (?!return#)(\w+)#/
 // One run: fresh company, fresh app, the same customer story, one set of faults.
 export async function run(config, faults = []) {
-  const stripe = config.gateway === 'stripe'
-  const company = await (stripe ? new StripeCompany({ faults, events: config.events, prices: config.prices, coupons: config.coupons }) : new Company({ faults })).start(), port = await freePort(), app = `http://127.0.0.1:${port}`
+  // A gateway kept outside this repository is passed as { create(faults, config), env(url) }.
+  const stripe = config.gateway === 'stripe', own = typeof config.gateway === 'object' && config.gateway
+  const company = await (own ? own.create(faults, config) : stripe ? new StripeCompany({ faults, events: config.events, prices: config.prices, coupons: config.coupons }) : new Company({ faults })).start(), port = await freePort(), app = `http://127.0.0.1:${port}`
   company.webhookUrl = app + (config.webhookPath ?? '/webhooks')
   config.meet?.(company)
   const [cmd, ...args] = config.command
   let err = '', extra
   try { extra = config.env?.({ app }) } catch (e) { await company.stop(); throw e }
-  const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, detached: !!config.helpers && process.platform !== 'win32', stdio: ['ignore', config.keepStderr ? 'pipe' : 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...extra } })
+  const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, detached: !!config.helpers && process.platform !== 'win32', stdio: ['ignore', config.keepStderr ? 'pipe' : 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(own ? own.env(company.url) : stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...extra } })
   child.stdout?.on('data', d => err = (err + d).slice(-6000)); child.stderr.on('data', d => err = (err + d).slice(-6000)); child.on('error', e => err = String(e))
   try {
     for (let i = 0; ; i++) {
@@ -67,9 +68,11 @@ export function coverage(base, config) {
   const add = (ok, what, why) => ok ? tried.push(what) : missed.push({ what, why: config.notTried?.[what] ?? why })
   add(base.options.some(o => o.point.startsWith('request ')), 'broken_requests', 'the app made no write to the gateway')
   add(base.options.some(o => /^(web)?hook /.test(o.point)), 'broken_events', 'the app was sent no event')
-  if (config.gateway === 'stripe') add(seen.has('forged'), 'forged_events', 'no payment was attempted')
+  const full = config.gateway === 'stripe' || typeof config.gateway === 'object'
+  if (full) add(seen.has('forged'), 'forged_events', 'no payment was attempted')
   add(base.refunds > 0, 'refunds', 'the story asks for no refund')
   for (const act of PEOPLE) add(seen.has(act), act, 'the story does not offer it')
+  if (full && config.gateway !== 'stripe') add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund')
   if (config.gateway === 'stripe') { add(seen.has('delayed_ok'), 'delayed_payment', 'the app takes instant payment methods only'); add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund'); if (seen.has('renewal_fails')) tried.push('subscription_end') }
   return { tried, missed }
 }
