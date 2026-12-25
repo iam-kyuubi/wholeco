@@ -55,7 +55,7 @@ export async function run(config, faults = []) {
     if (config.settle) { await config.settle({ app }); await company.settled() }
     const orders = await config.orders({ app })
     company.resolve(orders)
-    return { orders, paid: company.payments.length, refunds: company.refunds.length, trials: company.memberships?.filter(m => m.trial).length ?? 0, faults, broken: judge(company, orders, returns, units), options: company.points.flatMap(point => (ACT.exec(point)?.slice(1) ?? company.kinds(point)).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
+    return { orders, paid: company.payments.length, refunds: company.refunds.length, trials: company.memberships?.filter(m => m.trial).length ?? 0, faults, broken: [...judge(company, orders, returns, units), ...(company.audit?.(orders) ?? [])], options: company.points.flatMap(point => (ACT.exec(point)?.slice(1) ?? company.kinds(point)).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
   } catch (e) {
     // A fault that takes the whole app down is a result, not a reason to stop the hunt.
     for (let i = 0; i < 20 && child.exitCode === null && child.signalCode === null; i++) await sleep(25)
