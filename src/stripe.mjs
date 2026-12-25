@@ -68,7 +68,7 @@ const KINDS = {
 export class StripeCompany extends Company {
   constructor({ events = EVENTS, prices = {}, coupons = {}, ...rest } = {}) {
     super(rest)
-    Object.assign(this, { events, objects: new Map(), lines: new Map(), unsupported: new Set(), ignored: new Set(), saved: new Map(), known: new Set(), dark: new Map(), outside: new Set(), ended: new Set(), renewed: [], memberships: [] })
+    Object.assign(this, { events, objects: new Map(), lines: new Map(), unsupported: new Set(), ignored: new Set(), saved: new Map(), known: new Set(), dark: new Map(), outside: new Set(), ended: new Set(), renewed: [], memberships: [], prorations: new Map() })
     for (const [id, p] of Object.entries(prices)) { const product = this.put(make('product', { name: id })); this.put(make('price', { type: p.recurring ? 'recurring' : 'one_time', product: product.id, ...p, id, unit_amount_decimal: String(p.unit_amount) })) }
     for (const [id, c] of Object.entries(coupons)) this.put(make('coupon', { duration: 'once', valid: true, times_redeemed: 0, ...c, id }))
   }
@@ -317,9 +317,9 @@ export class StripeCompany extends Company {
   bill(sub, billed, { reason, total, subtotal, paid, start, end }) {
     const id = newId('invoice')
     const data = billed.map(b => ({ id: newId('line_item'), object: 'line_item', amount: b.amount, subtotal: b.amount, currency: sub.currency, description: this.objects.get(b.price.product)?.name ?? null, discountable: true, discounts: [], discount_amounts: [], invoice: id, livemode: false, metadata: {}, period: { start: b.start, end: b.end }, quantity: b.quantity, quantity_decimal: String(b.quantity), subscription: sub.id, pretax_credit_amounts: [], taxes: [],
-      parent: b.item ? { type: 'subscription_item_details', invoice_item_details: null, subscription_item_details: { invoice_item: null, proration: false, proration_details: null, subscription: sub.id, subscription_item: b.item } } : null,
+      parent: b.item ? { type: 'subscription_item_details', invoice_item_details: null, subscription_item_details: { invoice_item: null, proration: !!b.proration, proration_details: null, subscription: sub.id, subscription_item: b.item } } : null,
       pricing: { type: 'price_details', price_details: { price: b.price.id, product: b.price.product }, unit_amount_decimal: String(b.price.unit_amount) } }))
-    const invoice = this.put(make('invoice', { id, customer: sub.customer, currency: sub.currency, status: paid ? 'paid' : 'open', billing_reason: reason, amount_due: total, amount_paid: paid ? total : 0, amount_remaining: paid ? 0 : total, amount_overpaid: 0, attempt_count: total ? 1 : 0, attempted: true, total, subtotal, metadata: {}, period_start: start, period_end: end,
+    const invoice = this.put(make('invoice', { id, customer: sub.customer, currency: sub.currency, status: paid ? 'paid' : 'open', billing_reason: reason, amount_due: Math.max(total, 0), amount_paid: paid ? Math.max(total, 0) : 0, amount_remaining: paid ? 0 : Math.max(total, 0), amount_overpaid: 0, attempt_count: total ? 1 : 0, attempted: true, total, subtotal, metadata: {}, period_start: start, period_end: end,
       lines: { object: 'list', url: `/v1/invoices/${id}/lines`, has_more: false, data },
       parent: { type: 'subscription_details', quote_details: null, subscription_details: { subscription: sub.id, metadata: sub.metadata } } }))
     sub.latest_invoice = id
@@ -330,6 +330,7 @@ export class StripeCompany extends Company {
     const session = this.all('checkout.session').find(s => s.subscription === sub.id), d = this.intentData.get(session.id)
     const old = { start: sub.items.data[0].current_period_start, end: sub.items.data[0].current_period_end }, start = old.end, end = start + PERIOD
     const billed = sub.items.data.map(i => ({ price: i.price, quantity: i.quantity, amount: i.price.unit_amount * i.quantity, item: i.id, start, end }))
+    billed.push(...this.prorations.get(sub.id) ?? []); this.prorations.delete(sub.id)
     const subtotal = billed.reduce((a, b) => a + b.amount, 0)
     // A coupon used once does not come back. Exclusive tax rates from checkout stay with their price.
     const kept = list(d.discounts).filter(x => this.get(x.coupon, 'coupon').duration !== 'once')
@@ -348,11 +349,11 @@ export class StripeCompany extends Company {
     if (p.metadata) sub.metadata = Object.fromEntries(Object.entries({ ...sub.metadata, ...p.metadata }).filter(([, v]) => v !== ''))
     events.push(['customer.subscription.updated', sub]); return sub
   }
-  // Swaps, adds or removes items. No proration is calculated: the next invoice charges the new prices in full.
+  // Swaps, adds or removes items. Unless asked not to, the unused part of the period is credited at the old price
+  // and charged at the new one, on the next invoice.
   changePlan(sub, p) {
     const behaviour = p.proration_behavior ?? 'create_prorations'
     if (behaviour === 'always_invoice') this.missing('proration_behavior=always_invoice')
-    if (behaviour !== 'none') this.ignored.add('subscription.update prorations (not calculated)')
     const items = [...sub.items.data], interval = i => `${i.price.recurring.interval_count ?? 1} ${i.price.recurring.interval}`, was = interval(items[0])
     for (const change of list(p.items)) {
       for (const k of Object.keys(change)) if (!['id', 'price', 'price_data', 'quantity', 'deleted'].includes(k)) this.missing(`subscription items.${k}`)
@@ -368,7 +369,15 @@ export class StripeCompany extends Company {
     if (!items.length) fail('A subscription needs at least one item.', 'items')
     // A new billing interval bills at once on Stripe, which is not simulated.
     if (items.some(i => interval(i) !== was)) this.missing('changing the billing interval')
+    if (behaviour !== 'none' && sub.status !== 'trialing') this.prorate(sub, sub.items.data, items)
     sub.items = { ...sub.items, data: items }
+  }
+  prorate(sub, before, after) {
+    const { current_period_start: from, current_period_end: end } = before[0], start = now(), unused = Math.max(0, end - start) / (end - from)
+    const same = (a, b) => a.id === b.id && a.price.id === b.price.id && a.quantity === b.quantity
+    const line = (i, sign) => ({ price: i.price, quantity: i.quantity, amount: sign * Math.round(i.price.unit_amount * i.quantity * unused), item: i.id, start, end, proration: true })
+    const lines = [...before.filter(a => !after.some(b => same(a, b))).map(i => line(i, -1)), ...after.filter(a => !before.some(b => same(a, b))).map(i => line(i, 1))]
+    this.prorations.set(sub.id, [...this.prorations.get(sub.id) ?? [], ...lines])
   }
   endSubscription(id, events) {
     const sub = this.get(id, 'subscription')
@@ -397,7 +406,7 @@ export class StripeCompany extends Company {
         const { invoice, session, old, end } = this.nextPeriod(sub, true)
         sub.status = 'active'
         events.push(['customer.subscription.updated', sub])
-        if (invoice.total) {
+        if (invoice.amount_due) {
           const pi = this.createIntent({ amount: invoice.total, currency: sub.currency, customer: sub.customer }, null, [])
           this.charge(pi, events)
           Object.assign(this.payments.at(-1), { session: session.id, subscription: sub.id, renewal: true })

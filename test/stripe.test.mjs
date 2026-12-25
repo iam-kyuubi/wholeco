@@ -130,18 +130,19 @@ test('a trial charges nothing, then converts into a paid period', async () => {
     ;(await stripe.events.list({ limit: 50 })).data.forEach(e => valid(e.data.object))
   } finally { await c.stop() }
 })
-test('a plan change swaps the price without proration, and the renewal charges the new one', async () => {
+test('a plan change swaps the price, and the renewal adds the proration to the new one', async () => {
   const { c, stripe } = await open({ faults: [{ point: 'subscription later#1', kind: 'renews' }] })
   try {
     const { sub } = await subscribed(stripe, c), pro = await stripe.prices.create(monthly(9000)), yearly = await stripe.prices.create({ ...monthly(9000), recurring: { interval: 'year' } })
     const item = sub.items.data[0].id
     const changed = await stripe.subscriptions.update(sub.id, { items: [{ id: item, price: pro.id }] }); valid(changed)
     assert.deepEqual([changed.items.data.length, changed.items.data[0].id, changed.items.data[0].price.id, c.payments.length], [1, item, pro.id, 1])
-    assert.ok([...c.ignored].some(x => x.includes('prorations')))
     await assert.rejects(stripe.subscriptions.update(sub.id, { items: [{ id: item, price: pro.id }], proration_behavior: 'always_invoice' }), /does not simulate/)
     await assert.rejects(stripe.subscriptions.update(sub.id, { items: [{ id: item, price: yearly.id }] }), /does not simulate/)
     await c.laterInLife()
     const invoice = await stripe.invoices.retrieve((await stripe.subscriptions.retrieve(sub.id)).latest_invoice); valid(invoice)
-    assert.equal(invoice.amount_paid, 9000)
+    // The new price, plus the difference for the whole period that had barely started.
+    assert.equal(invoice.amount_paid, 9000 + 9000 - sub.items.data[0].price.unit_amount)
+    assert.equal(invoice.lines.data.filter(l => l.parent.subscription_item_details.proration).length, 2)
   } finally { await c.stop() }
 })

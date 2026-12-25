@@ -35,6 +35,7 @@ test('a story where nobody buys is not an all-clear', async () => {
 test('pull request door reports only what is new', () => {
   assert.equal(compare(good, bad).added.length, bad.findings.length); assert.equal(compare(bad, bad).added.length, 0)
   assert.match(markdown(compare(bad, good)), /Fixed by this change/)
+  assert.match(markdown(compare(good, bad)), /<details><summary>Replay: [\s\S]*\n1\. /)
 })
 test('client report covers every finding in both languages and escapes names', () => {
   for (const l of ['en', 'ar']) { const h = html(bad, '<script>', l); assert.equal(h.split('<section>').length - 1, bad.findings.length + 1); assert.ok(!h.includes('undefined') && !h.includes('<script>')) }

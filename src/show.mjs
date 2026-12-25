@@ -8,6 +8,8 @@ const words = {
   en: { dir: 'ltr', title: 'Where the money goes wrong', actors: { customer: 'Customer', app: 'Your app', gateway: 'Payment gateway' }, play: 'Play', next: 'Next step', again: 'Start over', none: 'No way to lose money was found', note: 'Against a simulated gateway, not the real one.',
     request: (w, c) => `The app called the gateway (${w}), answer ${c ?? ''}`, event: (e, a) => `The gateway sent ${e}, the app answered ${a}`, fault: k => `The failure happens here: ${k}`, other: w => w, broke: 'Result' },
 }
+// The same steps as text, for places that cannot run the page.
+export const steps = (f, lang = 'en') => (f.log ?? []).map(l => step(l, words[lang], cause({ faults: f.faults.filter(x => x.point === l.point) }, lang)))
 function step(l, t, faultText) {
   if (l.what === 'fault') return { from: l.point.startsWith('customer') ? 'customer' : 'gateway', to: 'app', bad: true, text: t.fault(faultText) }
   if (/webhook|hook/.test(l.what)) return { from: 'gateway', to: 'app', bad: !(l.answer >= 200 && l.answer < 300), text: t.event(l.event, l.answer) }
@@ -16,7 +18,7 @@ function step(l, t, faultText) {
 export function show(result, name, lang = 'en') {
   const t = words[lang]
   const findings = result.findings.map(f => ({ title: lang === 'ar' ? cause(f, lang) : LAWS[f.law], cause: cause(f, lang), result: detail(f, lang),
-    steps: f.log.map(l => step(l, t, cause({ faults: f.faults.filter(x => x.point === l.point) }, lang))) }))
+    steps: steps(f, lang) }))
   // Data goes into a script tag, so nothing in it may close the tag.
   const data = JSON.stringify({ findings, t: { actors: t.actors, broke: t.broke, none: t.none } }).replaceAll('<', '\\u003c')
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])

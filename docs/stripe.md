@@ -18,7 +18,7 @@
 | Slow bank payments (one-time) | simulated |
 | A renewal that succeeds, including its events sent twice | simulated, schema. A period is always 30 days |
 | Trials by `subscription_data.trial_period_days`: nothing due, then a conversion that succeeds, fails or is cancelled | simulated, schema |
-| Plan change by `subscriptions.update` items (price, quantity, add, remove), same billing interval | simulated, schema. **Proration is not calculated**: the next invoice charges the new prices in full |
+| Plan change by `subscriptions.update` items (price, quantity, add, remove), same billing interval | simulated, schema. The proration is added to the next invoice, by the second. Discounts and tax on it are approximate, and a negative balance is not carried over |
 | `proration_behavior=always_invoice`, a new billing interval, trials set on a price, `trial_end` | not simulated |
 | Subscriptions created by the API, invoices an app creates | not simulated |
 | Promotion codes, Stripe Tax calculation (always zero), Connect, disputes, payouts | not simulated |

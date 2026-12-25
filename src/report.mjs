@@ -1,4 +1,5 @@
 import { LAWS } from './laws.mjs'
+import { steps } from './show.mjs'
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const money = n => (n / 100).toFixed(2)
 
@@ -48,6 +49,8 @@ export function compare(base, head) {
 export function markdown({ added, fixed }) {
   const row = f => `| ${LAWS[f.law]} | ${cause(f)} | ${detail(f)} |`
   let s = added.length ? `### ${added.length} new way${added.length > 1 ? 's' : ''} to lose money\n\n| Law broken | Cause | Result |\n|---|---|---|\n${added.map(row).join('\n')}\n` : '### No new way to lose money was found\n'
+  // A comment has a size limit, so only the first few are replayed.
+  for (const f of added.slice(0, 5)) if (f.log?.length) s += `\n<details><summary>Replay: ${LAWS[f.law]}</summary>\n\n${steps(f).map((x, i) => `${i + 1}. ${x.bad ? '**' : ''}${x.text.replace(/[<>*_`|@#\[\]]/g, '\\$&')}${x.bad ? '**' : ''}`).join('\n')}\n\nResult: ${detail(f)}\n\n</details>\n`
   if (fixed.length) s += `\nFixed by this change: ${fixed.length}\n`
   return s
 }
