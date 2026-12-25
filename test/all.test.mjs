@@ -53,6 +53,8 @@ test('a refund the shop recorded is not a loss, even if the person who asked saw
 test('every law can fire', () => {
   const co = (payments, refunds = []) => ({ payments, refunded: id => refunds.filter(r => r[0] === id).reduce((a, r) => a + r[1], 0) }), p = (id = 'a') => ({ id, order_ref: '1', amount: 100 }), o = (status = 'paid') => [{ ref: '1', total: 100, status }], ret = [{ ref: '1', amount: 40 }]
   const fired = [judge(co([p()]), o('cancelled')), judge(co([p(), p('b')]), o()), judge(co([p()], [['a', 80]]), o('returned'), ret), judge(co([p()]), o(), ret), judge(co([]), o()), judge(co([p()]), [{ ...o()[0], fulfilled: 2 }]), judge(co([p(), { ...p('b'), order_ref: '2' }]), [...o(), { ...o()[0], ref: '2' }], [], 1), judge({ ...co([p()], [['a', 100]]), outside: new Set(['a']) }, o())].flat().map(b => b.law)
+  const renewed = (before, after) => ({ ...co([p(), { ...p('r'), renewal: true }]), memberships: [{ ref: '1', renewals: [{}] }], before: [{ ref: '1', total: 100, status: 'paid', paid_until: before }], after })
+  fired.push(...judge(renewed(0), o('cancelled')).map(b => b.law), ...judge(renewed(86400), [{ ...o()[0], paid_until: 86400 * 70 }]).map(b => b.law))
   // app_stays_up is not judged from money, the corpus covers it.
   assert.deepEqual(new Set([...fired, 'app_stays_up', ...judge(co([{ ...p(), ended: true }]), o()).map(b => b.law), ...judge(co([p()]), [{ ref: '1', total: 300, status: 'paid' }]).map(b => b.law)]), new Set(Object.keys(LAWS)))
 })
