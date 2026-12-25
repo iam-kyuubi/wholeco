@@ -22,7 +22,7 @@
   },
   "files": [
     "src",
-    "docs",
+    "docs/stripe.md",
     "LICENSE",
     "README.md",
     "THIRD_PARTY.md"

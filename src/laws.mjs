@@ -55,7 +55,7 @@ export function judge(company, orders, returns = [], units) {
     if (live && captured > 0 && !refunded && !(order.fulfilled > 1) && order.total - captured > 1) add('paid_in_full', ref, { captured, total: order.total })
     if (live && order.total > 0 && !captured && !member?.trial && all.length === pays.length) add('live_order_is_paid', ref, { order: order.status })
     // A shop that delivers every period may deliver once more for each renewal.
-    if (order?.fulfilled > 1 + renewals) add('fulfilled_once', ref, { times: order.fulfilled })
+    if (order?.fulfilled > 1 + renewals) add('fulfilled_once', ref, { times: order.fulfilled, total: order.total })
     // Cancelling an order that was never paid for owes nothing.
     const due = Math.min(captured, returns.filter(r => r.ref === ref).reduce((a, r) => a + r.amount, 0))
     // Refunding a duplicate capture or a dead order is a repair, so only judge returns on a single live capture.

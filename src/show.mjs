@@ -1,12 +1,26 @@
 // One self-contained page that replays each finding step by step on a map of the company.
 import { LAWS } from './laws.mjs'
-import { cause, detail } from './report.mjs'
+import { cause, detail, remedy } from './report.mjs'
 
 const words = {
-  ar: { dir: 'rtl', title: 'وين تضيع الفلوس', lead: 'wholeco يشغّل المتجر مقابل بوابة دفع محاكاة، ويعطّل الأشياء عمداً، ثم يشوف وين راحت الفلوس.', ways: n => `طرق خسارة الفلوس: ${n}`, rule: 'القاعدة اللي انكسرت', replay: 'أعد المشهد', step: 'خطوة', failure: 'العطل', actors: { customer: 'العميل', app: 'متجرك', gateway: 'بوابة الدفع' }, play: 'شغّل', next: 'الخطوة التالية', again: 'من البداية', none: 'ما لقينا طريقة تخسر فيها فلوس', note: 'على بوابة محاكاة، مو الحقيقية.',
+  ar: { dir: 'rtl', title: 'وين تضيع الفلوس', lead: 'wholeco يشغّل المتجر مقابل بوابة دفع محاكاة، ويعطّل الأشياء عمداً، ثم يشوف وين راحت الفلوس.', ways: n => `طرق خسارة الفلوس: ${n}`, rule: 'القاعدة اللي انكسرت', replay: 'أعد المشهد', step: 'خطوة', failure: 'العطل', fix: 'الحل', actors: { customer: 'العميل', app: 'متجرك', gateway: 'بوابة الدفع' }, play: 'شغّل', next: 'الخطوة التالية', again: 'من البداية', none: 'ما لقينا طريقة تخسر فيها فلوس', note: 'على بوابة محاكاة، مو الحقيقية.',
     request: (w, c) => `متجرك طلب من البوابة (${w})، والرد ${c ?? ''}`, event: (e, a) => `البوابة أرسلت إشعار ${e}، ورد المتجر ${a}`, fault: (k) => `هنا صار العطل: ${k}`, other: w => w, broke: 'النتيجة' },
-  en: { dir: 'ltr', title: 'Where the money goes wrong', lead: 'wholeco runs a shop against a simulated payment gateway, breaks things on purpose, then checks where the money ended up.', ways: n => `${n} way${n > 1 ? 's' : ''} to lose money`, rule: 'Broken rule', replay: 'Replay', step: 'Step', failure: 'failure', actors: { customer: 'Customer', app: 'Your app', gateway: 'Payment gateway' }, play: 'Play', next: 'Next step', again: 'Start over', none: 'No way to lose money was found', note: 'Against a simulated gateway, not the real one.',
+  en: { dir: 'ltr', title: 'Where the money goes wrong', lead: 'wholeco runs a shop against a simulated payment gateway, breaks things on purpose, then checks where the money ended up.', ways: n => `${n} way${n > 1 ? 's' : ''} to lose money`, rule: 'Broken rule', replay: 'Replay', step: 'Step', failure: 'failure', fix: 'Fix', actors: { customer: 'Customer', app: 'Your app', gateway: 'Payment gateway' }, play: 'Play', next: 'Next step', again: 'Start over', none: 'No way to lose money was found', note: 'Against a simulated gateway, not the real one.',
     request: (w, c) => `The app called the gateway (${w}), answer ${c ?? ''}`, event: (e, a) => `The gateway sent ${e}, the app answered ${a}`, fault: k => `The failure happens here: ${k}`, other: w => w, broke: 'Result' },
+}
+// What one run cost, only where the numbers say so. Amounts are in the smallest currency unit.
+const LOSS = {
+  fulfilled_once: [d => d.total * (d.times - 1), 'of goods delivered for free', 'بضاعة انسلمت ببلاش'],
+  return_refunded_once: [d => d.refunded - d.due, 'refunded on top of what was owed', 'مبلغ رجع زيادة عن المستحق'],
+  refund_is_recorded: [d => d.refunded, 'refunded, and the order is still ready to ship', 'رجع للعميل والطلب لسا جاهز للشحن'],
+  charged_once: [d => d.captured - d.total, 'charged to the customer beyond the order', 'انخصم من العميل زيادة'],
+  paid_order_is_live: [d => d.held, 'taken with no order to show for it', 'انخصم بدون طلب قائم'],
+  return_is_refunded: [d => d.due - d.refunded, 'owed to the customer and never returned', 'مستحق للعميل وما رجع'],
+  paid_in_full: [d => d.total - d.captured, 'missing from a paid order', 'ناقص من طلب محسوب مدفوع'],
+}
+function loss(f, lang) {
+  const [amount, en, ar] = LOSS[f.law] ?? [], cents = amount?.(f.example.detail)
+  return cents > 0 ? { amount: (cents / 100).toFixed(2), what: lang === 'ar' ? ar : en } : null
 }
 // The same steps as text, for places that cannot run the page.
 export const steps = (f, lang = 'en') => (f.log ?? []).map(l => step(l, words[lang], cause({ faults: f.faults.filter(x => x.point === l.point) }, lang)))
@@ -17,10 +31,10 @@ function step(l, t, faultText) {
 }
 export function show(result, name, lang = 'en') {
   const t = words[lang], n = result.findings.length
-  const findings = result.findings.map(f => ({ law: LAWS[f.law], cause: cause(f, lang), result: detail(f, lang), steps: steps(f, lang) }))
+  const findings = result.findings.map(f => ({ law: LAWS[f.law], cause: cause(f, lang), result: detail(f, lang), loss: loss(f, lang), fix: remedy(f, lang), steps: steps(f, lang) }))
   if (lang === 'ar') for (const x of findings) x.law = x.cause
   // Data goes into a script tag, so nothing in it may close the tag.
-  const data = JSON.stringify({ findings, t: { actors: t.actors, broke: t.broke, rule: t.rule, step: t.step } }).replaceAll('<', '\\u003c')
+  const data = JSON.stringify({ findings, t: { actors: t.actors, broke: t.broke, rule: t.rule, step: t.step, fix: t.fix } }).replaceAll('<', '\\u003c')
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
   return `<!doctype html><html lang="${lang}" dir="${t.dir}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(t.title)}: ${esc(name)}</title>
 <style>
@@ -37,7 +51,7 @@ nav{display:flex;flex-direction:column;border-top:1px solid var(--line)}
 nav button{all:unset;cursor:pointer;display:grid;grid-template-columns:38px 1fr;gap:4px;padding:16px 10px 16px 0;border-bottom:1px solid var(--line);opacity:.6;transition:opacity .2s}
 nav button:hover,nav button[aria-pressed=true]{opacity:1}
 nav button b{grid-row:span 2;font:400 26px/1 var(--serif);color:var(--bad)}
-nav button span{font-weight:600;line-height:1.35}nav button small{color:var(--mute);line-height:1.45}
+nav button span{font-weight:600;line-height:1.35}nav button small{color:var(--mute);line-height:1.45}nav button em{grid-column:2;font:700 14px var(--mono);font-style:normal;color:var(--bad)}
 nav button[aria-pressed=true]{box-shadow:inset 0 -3px 0 var(--bad)}
 button:focus-visible{outline:2px solid var(--ok);outline-offset:3px}
 .stage{background:var(--paper);border:1px solid var(--line);border-radius:4px;box-shadow:0 30px 60px -40px #0006;overflow:hidden}
@@ -56,6 +70,8 @@ button:focus-visible{outline:2px solid var(--ok);outline-offset:3px}
 .say{min-height:104px;border-top:1px solid var(--line);padding:16px 22px}.say small{font:12px var(--mono);color:var(--mute)}.say p{margin:4px 0 0}
 .verdict{border-top:3px solid var(--bad);padding:18px 22px;visibility:hidden}.verdict.on{visibility:visible;animation:up .4s ease-out}@keyframes up{from{opacity:0;transform:translateY(8px)}}
 .verdict p{margin:0;font:400 clamp(22px,3vw,30px)/1.25 var(--serif);color:var(--bad)}.verdict small{color:var(--mute)}
+#loss{margin-top:12px;color:var(--mute)}#loss strong{font:400 clamp(44px,7vw,72px)/1 var(--serif);color:var(--ink);font-variant-numeric:tabular-nums;margin-inline-end:8px}
+.fix{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}.fix b{font:700 12px var(--mono);text-transform:uppercase;color:var(--ok);margin-inline-end:6px}
 .bar{display:flex;gap:10px;padding:0 22px 20px}.bar button{font:600 14px "Segoe UI",system-ui,sans-serif;background:none;color:var(--ink);border:1px solid var(--ink);border-radius:2px;padding:8px 18px;cursor:pointer}.bar button:first-child{background:var(--ink);color:var(--paper)}
 footer{margin-top:40px;font-size:14px;color:var(--mute)}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
@@ -65,7 +81,7 @@ footer{margin-top:40px;font-size:14px;color:var(--mute)}
 <div class="grid" id="grid"><nav id="list"></nav>
 <section class="stage"><div class="lanes" id="lanes"></div><div id="flow"></div>
 <div class="say"><small id="count"></small><p id="say" aria-live="polite"></p></div>
-<div class="verdict" id="verdict"><small id="rule"></small><p id="result"></p></div>
+<div class="verdict" id="verdict"><small id="rule"></small><p id="result"></p><div id="loss"><strong id="amount"></strong> <span id="what"></span></div><div class="fix"><b id="fixh"></b> <span id="fix"></span></div></div>
 <div class="bar"><button id="again">${t.replay}</button><button id="next">${t.next}</button></div></section></div>
 <footer>${t.note}</footer></main>
 <script>
@@ -83,9 +99,10 @@ function pick(i){f=i;const x=D.findings[i]
 ;[...$('list').children].forEach((b,j)=>b.setAttribute('aria-pressed',i===j))
 $('flow').replaceChildren(...x.steps.map(s=>{const a=at[s.from],b=at[s.to],r=el('div',null,'row'+(b<a?' back':'')+(s.bad?' bad':'')+(s.fault?' fault':'')),w=el('div',null,'wire'),g=el('div',s.label,'tag')
 w.style.left=Math.min(a,b)+'%';w.style.width=Math.abs(b-a)+'%';g.style.left=(a+b)/2+'%';g.title=s.text;r.append(w,g);return r}))
-$('rule').textContent=D.t.rule+': '+x.law;$('result').textContent=x.result;play()}
+$('rule').textContent=D.t.rule+': '+x.law;$('result').textContent=x.result;$('loss').hidden=!x.loss;$('amount').textContent=x.loss?x.loss.amount:'';$('what').textContent=x.loss?x.loss.what:''
+$('fixh').textContent=D.t.fix;$('fix').textContent=x.fix;play()}
 if(!D.findings.length)$('grid').hidden=true
-else{D.findings.forEach((x,i)=>{const b=el('button');b.append(el('b',i+1),el('span',x.law),el('small',x.cause));b.onclick=()=>pick(i);$('list').append(b)})
+else{D.findings.forEach((x,i)=>{const b=el('button');b.append(el('b',i+1),el('span',x.law),el('small',x.cause));if(x.loss)b.append(el('em',x.loss.amount));b.onclick=()=>pick(i);$('list').append(b)})
 $('again').onclick=play;$('next').onclick=()=>{stop();n++;draw()};pick(0)}
 </script></html>`
 }

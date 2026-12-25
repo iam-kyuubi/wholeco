@@ -1,5 +1,7 @@
 # wholeco (working name, early experiment)
 
+**[Live example](https://iam-kyuubi.github.io/wholeco/):** watch a shop lose money, step by step.
+
 Finds the ways your payment integration loses money. It runs your app against a simulated payment gateway, breaks the links on purpose, and checks rules that must always hold, such as "a return is never refunded twice".
 
 | You are | Command |

@@ -29,6 +29,7 @@ const T = {
 const pointName = (p, lang) => { const n = p.replace(/#\d+$/, ''); if (n.startsWith('customer ')) return T[lang].point['customer return']; return T[lang].point[n] ?? (lang === 'ar' ? `${/^(web)?hook /.test(n) ? 'إشعار' : 'طلب'} ${n.split(' ')[1]}` : `${n.split(' ')[1]} ${/^(web)?hook /.test(n) ? 'event' : 'request'}`) }
 export const isRare = f => f.faults.some(x => x.kind === 'drop')
 export const cause = (f, lang = 'en') => f.faults.map(x => `${pointName(x.point, lang)}: ${T[lang].kind[x.kind]}`).join(lang === 'ar' ? '، ثم ' : ', then ')
+export const remedy = (f, lang = 'en') => [...new Set(f.faults.map(x => T[lang].fixes[x.kind]))].join(' ')
 export const detail = (f, lang = 'en') => T[lang].detail[f.example.law](f.example.detail)
 
 export function html(result, name, lang = 'en') {
