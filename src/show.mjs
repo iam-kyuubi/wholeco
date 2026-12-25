@@ -3,54 +3,89 @@ import { LAWS } from './laws.mjs'
 import { cause, detail } from './report.mjs'
 
 const words = {
-  ar: { dir: 'rtl', title: 'وين تضيع الفلوس', actors: { customer: 'العميل', app: 'متجرك', gateway: 'بوابة الدفع' }, play: 'شغّل', next: 'الخطوة التالية', again: 'من البداية', none: 'ما لقينا طريقة تخسر فيها فلوس', note: 'على بوابة محاكاة، مو الحقيقية.',
+  ar: { dir: 'rtl', title: 'وين تضيع الفلوس', lead: 'wholeco يشغّل المتجر مقابل بوابة دفع محاكاة، ويعطّل الأشياء عمداً، ثم يشوف وين راحت الفلوس.', ways: n => `طرق خسارة الفلوس: ${n}`, rule: 'القاعدة اللي انكسرت', replay: 'أعد المشهد', step: 'خطوة', failure: 'العطل', actors: { customer: 'العميل', app: 'متجرك', gateway: 'بوابة الدفع' }, play: 'شغّل', next: 'الخطوة التالية', again: 'من البداية', none: 'ما لقينا طريقة تخسر فيها فلوس', note: 'على بوابة محاكاة، مو الحقيقية.',
     request: (w, c) => `متجرك طلب من البوابة (${w})، والرد ${c ?? ''}`, event: (e, a) => `البوابة أرسلت إشعار ${e}، ورد المتجر ${a}`, fault: (k) => `هنا صار العطل: ${k}`, other: w => w, broke: 'النتيجة' },
-  en: { dir: 'ltr', title: 'Where the money goes wrong', actors: { customer: 'Customer', app: 'Your app', gateway: 'Payment gateway' }, play: 'Play', next: 'Next step', again: 'Start over', none: 'No way to lose money was found', note: 'Against a simulated gateway, not the real one.',
+  en: { dir: 'ltr', title: 'Where the money goes wrong', lead: 'wholeco runs a shop against a simulated payment gateway, breaks things on purpose, then checks where the money ended up.', ways: n => `${n} way${n > 1 ? 's' : ''} to lose money`, rule: 'Broken rule', replay: 'Replay', step: 'Step', failure: 'failure', actors: { customer: 'Customer', app: 'Your app', gateway: 'Payment gateway' }, play: 'Play', next: 'Next step', again: 'Start over', none: 'No way to lose money was found', note: 'Against a simulated gateway, not the real one.',
     request: (w, c) => `The app called the gateway (${w}), answer ${c ?? ''}`, event: (e, a) => `The gateway sent ${e}, the app answered ${a}`, fault: k => `The failure happens here: ${k}`, other: w => w, broke: 'Result' },
 }
 // The same steps as text, for places that cannot run the page.
 export const steps = (f, lang = 'en') => (f.log ?? []).map(l => step(l, words[lang], cause({ faults: f.faults.filter(x => x.point === l.point) }, lang)))
 function step(l, t, faultText) {
-  if (l.what === 'fault') return { from: l.point.startsWith('customer') ? 'customer' : 'gateway', to: 'app', bad: true, text: t.fault(faultText) }
-  if (/webhook|hook/.test(l.what)) return { from: 'gateway', to: 'app', bad: !(l.answer >= 200 && l.answer < 300), text: t.event(l.event, l.answer) }
-  return { from: 'app', to: 'gateway', bad: l.code >= 400, text: t.request(l.what, l.code) }
+  if (l.what === 'fault') return { from: l.point.startsWith('customer') ? 'customer' : 'gateway', to: 'app', bad: true, fault: true, label: t.failure, text: t.fault(faultText) }
+  if (/webhook|hook/.test(l.what)) return { from: 'gateway', to: 'app', bad: !(l.answer >= 200 && l.answer < 300), label: `${l.event} · ${l.answer}`, text: t.event(l.event, l.answer) }
+  return { from: 'app', to: 'gateway', bad: l.code >= 400, label: `${l.what} · ${l.code ?? ''}`, text: t.request(l.what, l.code) }
 }
 export function show(result, name, lang = 'en') {
-  const t = words[lang]
-  const findings = result.findings.map(f => ({ title: lang === 'ar' ? cause(f, lang) : LAWS[f.law], cause: cause(f, lang), result: detail(f, lang),
-    steps: steps(f, lang) }))
+  const t = words[lang], n = result.findings.length
+  const findings = result.findings.map(f => ({ law: LAWS[f.law], cause: cause(f, lang), result: detail(f, lang), steps: steps(f, lang) }))
+  if (lang === 'ar') for (const x of findings) x.law = x.cause
   // Data goes into a script tag, so nothing in it may close the tag.
-  const data = JSON.stringify({ findings, t: { actors: t.actors, broke: t.broke, none: t.none } }).replaceAll('<', '\\u003c')
+  const data = JSON.stringify({ findings, t: { actors: t.actors, broke: t.broke, rule: t.rule, step: t.step } }).replaceAll('<', '\\u003c')
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
   return `<!doctype html><html lang="${lang}" dir="${t.dir}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(t.title)}: ${esc(name)}</title>
 <style>
-:root{--bg:#f4f1ea;--ink:#17211c;--card:#fff;--line:#d8d2c4;--bad:#b3261e;--ok:#1d6b47}
-@media(prefers-color-scheme:dark){:root{--bg:#121714;--ink:#e8ece9;--card:#1b221e;--line:#323c36;--bad:#ff8a80;--ok:#6fd3a3}}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Segoe UI",Tahoma,sans-serif}main{max-width:860px;margin:auto;padding:32px 18px}
-h1{margin:0 0 4px}small{opacity:.7}nav{display:flex;flex-direction:column;gap:8px;margin:22px 0}
-button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 16px;cursor:pointer;text-align:start}
-button[aria-pressed=true]{border-color:var(--bad);box-shadow:0 0 0 1px var(--bad)}
-.map{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px 0}
-.who{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:18px 6px;text-align:center;font-weight:600;transition:.25s}
-.who.on{border-color:var(--ok);transform:translateY(-4px)}.who.on.bad{border-color:var(--bad)}
-ol{padding-inline-start:22px;min-height:120px}li.bad{color:var(--bad);font-weight:600}
-.result{border:2px solid var(--bad);border-radius:12px;padding:12px 16px;margin-top:14px}.bar{display:flex;gap:10px}
+:root{--bg:#f3efe6;--paper:#fffdf8;--ink:#15201a;--mute:#6b746d;--line:#ddd5c4;--bad:#c2321f;--ok:#17704a;--serif:"Iowan Old Style","Palatino Linotype",Georgia,serif;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1311;--paper:#161d1a;--ink:#ecefe9;--mute:#94a099;--line:#2b3631;--bad:#ff7a66;--ok:#62d6a2}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Segoe UI",system-ui,Tahoma,sans-serif}
+main{max-width:1120px;margin:auto;padding:40px 20px 60px}
+.brand{font:600 14px var(--mono);letter-spacing:.04em;color:var(--mute);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--ink);padding-bottom:10px}
+h1{font:400 clamp(36px,6.4vw,74px)/1.05 var(--serif);letter-spacing:-.015em;margin:28px 0 14px;text-wrap:balance}
+.lead{max-width:60ch;margin:0 0 36px;color:var(--mute);font-size:18px}
+.grid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+nav{display:flex;flex-direction:column;border-top:1px solid var(--line)}
+nav button{all:unset;cursor:pointer;display:grid;grid-template-columns:38px 1fr;gap:4px;padding:16px 10px 16px 0;border-bottom:1px solid var(--line);opacity:.6;transition:opacity .2s}
+nav button:hover,nav button[aria-pressed=true]{opacity:1}
+nav button b{grid-row:span 2;font:400 26px/1 var(--serif);color:var(--bad)}
+nav button span{font-weight:600;line-height:1.35}nav button small{color:var(--mute);line-height:1.45}
+nav button[aria-pressed=true]{box-shadow:inset 0 -3px 0 var(--bad)}
+button:focus-visible{outline:2px solid var(--ok);outline-offset:3px}
+.stage{background:var(--paper);border:1px solid var(--line);border-radius:4px;box-shadow:0 30px 60px -40px #0006;overflow:hidden}
+.lanes{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;font:600 13px var(--mono);padding:14px 0;border-bottom:1px solid var(--line)}
+#flow{position:relative;padding:8px 0 18px;direction:ltr;background:linear-gradient(var(--line),var(--line)) 16.66% 0/1px 100% no-repeat,linear-gradient(var(--line),var(--line)) 50% 0/1px 100% no-repeat,linear-gradient(var(--line),var(--line)) 83.33% 0/1px 100% no-repeat}
+.lanes{direction:ltr}
+.row{position:relative;height:54px;visibility:hidden}.row.on{visibility:visible}
+.wire{position:absolute;top:36px;height:2px;background:var(--ok);transform-origin:left}.row.back .wire{transform-origin:right}
+.wire:after{content:"";position:absolute;top:-4px;right:-1px;border:5px solid transparent;border-left-color:var(--ok);border-right:0}
+.back .wire:after{right:auto;left:-1px;border:5px solid transparent;border-right-color:var(--ok);border-left:0}
+.row.bad .wire{background:var(--bad)}.row.bad .wire:after{border-left-color:var(--bad)}.row.bad.back .wire:after{border-left-color:transparent;border-right-color:var(--bad)}
+.row.fault .wire{background:repeating-linear-gradient(90deg,var(--bad) 0 7px,transparent 7px 12px)}
+.tag{position:absolute;top:8px;transform:translateX(-50%);max-width:96%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:12px var(--mono);background:var(--paper);padding:0 6px}
+.row.bad .tag{color:var(--bad)}.row.fault .tag{background:var(--bad);color:var(--paper);border-radius:2px;font-weight:700;text-transform:uppercase}
+.row.on .wire{animation:draw .5s ease-out}@keyframes draw{from{transform:scaleX(0)}}
+.say{min-height:104px;border-top:1px solid var(--line);padding:16px 22px}.say small{font:12px var(--mono);color:var(--mute)}.say p{margin:4px 0 0}
+.verdict{border-top:3px solid var(--bad);padding:18px 22px;visibility:hidden}.verdict.on{visibility:visible;animation:up .4s ease-out}@keyframes up{from{opacity:0;transform:translateY(8px)}}
+.verdict p{margin:0;font:400 clamp(22px,3vw,30px)/1.25 var(--serif);color:var(--bad)}.verdict small{color:var(--mute)}
+.bar{display:flex;gap:10px;padding:0 22px 20px}.bar button{font:600 14px "Segoe UI",system-ui,sans-serif;background:none;color:var(--ink);border:1px solid var(--ink);border-radius:2px;padding:8px 18px;cursor:pointer}.bar button:first-child{background:var(--ink);color:var(--paper)}
+footer{margin-top:40px;font-size:14px;color:var(--mute)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
-<main><h1>${esc(t.title)}</h1><small>${esc(name)} · ${esc(t.note)}</small>
-<nav id="list"></nav><div class="map" id="map"></div><ol id="steps" aria-live="polite"></ol><div class="result" id="result" hidden></div>
-<p class="bar"><button id="play">${t.play}</button><button id="next">${t.next}</button><button id="again">${t.again}</button></p></main>
+<main><div class="brand"><span>wholeco</span><span>${esc(name)}</span></div>
+<h1>${n ? t.ways(n) : t.none}</h1><p class="lead">${t.lead}</p>
+<div class="grid" id="grid"><nav id="list"></nav>
+<section class="stage"><div class="lanes" id="lanes"></div><div id="flow"></div>
+<div class="say"><small id="count"></small><p id="say" aria-live="polite"></p></div>
+<div class="verdict" id="verdict"><small id="rule"></small><p id="result"></p></div>
+<div class="bar"><button id="again">${t.replay}</button><button id="next">${t.next}</button></div></section></div>
+<footer>${t.note}</footer></main>
 <script>
-const D=${data},$=i=>document.getElementById(i),el=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+const D=${data},$=i=>document.getElementById(i),el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+const at={customer:16.66,app:50,gateway:83.33},still=matchMedia('(prefers-reduced-motion: reduce)').matches
 let f=0,n=0,timer
-const who={};for(const k of ['customer','app','gateway']){who[k]=el('div',D.t.actors[k],'who');$('map').append(who[k])}
-function draw(){const x=D.findings[f];$('steps').replaceChildren(...x.steps.slice(0,n).map(s=>el('li',s.text,s.bad?'bad':'')))
-const s=x.steps[n-1];for(const k in who)who[k].className='who'+(s&&(s.from===k||s.to===k)?' on'+(s.bad?' bad':''):'')
-$('result').hidden=n<x.steps.length;$('result').textContent=D.t.broke+': '+x.result
-;[...$('list').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===f))}
-const stop=()=>{clearInterval(timer);timer=null}
-const next=()=>{if(n<D.findings[f].steps.length){n++;draw()}else stop()}
-if(!D.findings.length){$('list').append(el('p',D.t.none));document.querySelector('.bar').hidden=true}
-else{D.findings.forEach((x,i)=>{const b=el('button',x.title+' — '+x.result);b.onclick=()=>{stop();f=i;n=0;draw()};$('list').append(b)})
-$('next').onclick=()=>{stop();next()};$('again').onclick=()=>{stop();n=0;draw()};$('play').onclick=()=>{stop();if(n>=D.findings[f].steps.length)n=0;next();timer=setInterval(next,900)};draw()}
+for(const k in at)$('lanes').append(el('div',D.t.actors[k]))
+function draw(){const x=D.findings[f],s=x.steps[n-1],done=n>=x.steps.length
+;[...$('flow').children].forEach((r,i)=>r.classList.toggle('on',i<n))
+$('count').textContent=s?D.t.step+' '+n+' / '+x.steps.length:'';$('say').textContent=s?s.text:''
+$('verdict').classList.toggle('on',done);$('next').disabled=done}
+const stop=()=>clearInterval(timer)
+function play(){stop();n=still?D.findings[f].steps.length:1;draw();timer=setInterval(()=>{if(n<D.findings[f].steps.length){n++;draw()}else stop()},1100)}
+function pick(i){f=i;const x=D.findings[i]
+;[...$('list').children].forEach((b,j)=>b.setAttribute('aria-pressed',i===j))
+$('flow').replaceChildren(...x.steps.map(s=>{const a=at[s.from],b=at[s.to],r=el('div',null,'row'+(b<a?' back':'')+(s.bad?' bad':'')+(s.fault?' fault':'')),w=el('div',null,'wire'),g=el('div',s.label,'tag')
+w.style.left=Math.min(a,b)+'%';w.style.width=Math.abs(b-a)+'%';g.style.left=(a+b)/2+'%';g.title=s.text;r.append(w,g);return r}))
+$('rule').textContent=D.t.rule+': '+x.law;$('result').textContent=x.result;play()}
+if(!D.findings.length)$('grid').hidden=true
+else{D.findings.forEach((x,i)=>{const b=el('button');b.append(el('b',i+1),el('span',x.law),el('small',x.cause));b.onclick=()=>pick(i);$('list').append(b)})
+$('again').onclick=play;$('next').onclick=()=>{stop();n++;draw()};pick(0)}
 </script></html>`
 }
