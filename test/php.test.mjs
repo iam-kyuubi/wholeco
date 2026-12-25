@@ -27,12 +27,12 @@ test('a Laravel app is tested without changing its code', { skip: noLaravel }, a
   const good = await hunt(laravel)
   assert.deepEqual(good.findings.filter(f => !f.faults.some(x => ['drop', 'dashboard_refund'].includes(x.kind))).map(f => f.id), [])
 })
-test('artisan serve passes the redirect on only with --no-reload', { skip: noLaravel }, async () => {
+test('artisan serve passes the redirect on, with and without --no-reload', { skip: noLaravel }, async () => {
   const seen = async flags => {
     let redirected
     // Only asks the app what it was given. Nothing is bought, so Stripe is never called.
     await run({ ...laravel, command: ['php', 'artisan', 'serve', '--host=127.0.0.1', '--port=$PORT', ...flags], helpers: true, story: async ({ app }) => { redirected = (await (await fetch(app + '/probe')).json()).redirected } })
     return redirected
   }
-  assert.deepEqual([await seen(['--no-reload']), await seen([])], [true, false])
+  assert.deepEqual([await seen(['--no-reload']), await seen([])], [true, true])
 })

@@ -51,7 +51,7 @@ function fulfil($id)
 
 Route::get('/', fn () => response()->json((object) []));
 // Says whether the server passed the redirect on to PHP, without calling Stripe.
-Route::get('/probe', fn () => response()->json(['redirected' => (bool) getenv('WHOLECO_STRIPE_URL')]));
+Route::get('/probe', fn () => response()->json(['redirected' => getenv('WHOLECO_STRIPE_URL') && str_ends_with((string) ini_get('auto_prepend_file'), 'redirect.php')]));
 Route::get('/orders', fn () => response()->json(array_values(orders())));
 Route::get('/success', function () {
     fulfil(request()->query('session'));
