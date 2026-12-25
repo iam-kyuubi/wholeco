@@ -4,7 +4,8 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { hunt, run, coverage } from './hunt.mjs'
-import { agentRun, scenarioRun } from './agent.mjs'
+import { agentRun } from './agent.mjs'
+import { bench, loadScenarios, table } from './bench.mjs'
 import { SCENARIOS } from './scenarios.mjs'
 import { fix } from './fix.mjs'
 import { show } from './show.mjs'
@@ -18,9 +19,11 @@ wholeco report  --from r.json [--lang ar] [--out r.html]   report for a client
 wholeco show    --from r.json [--lang ar] [--out show.html]  replay findings on a page
 wholeco check   --base base.json --from r.json             pull request check
 wholeco fix     <number> --from r.json [--config f] -- <command>   let a coding agent repair one finding
-wholeco bench   -- <command>                               put an agent in front of customers
+wholeco bench   [--scenarios file|dir] [--only] [--label name] [--out b.json] [--timeout s] -- <command>
+                                                           put an agent in front of customers
+wholeco table   <b.json> <b2.json> ...                     compare bench runs
 wholeco agent   -- <command>                               let an agent run the company`
-const { values: v, positionals: [cmd, ...rest] } = parseArgs({ allowPositionals: true, options: { config: { type: 'string', default: 'wholeco.config.mjs' }, depth: { type: 'string', default: '1' }, out: { type: 'string' }, from: { type: 'string' }, base: { type: 'string' }, lang: { type: 'string', default: 'en' } } })
+const { values: v, positionals: [cmd, ...rest] } = parseArgs({ allowPositionals: true, options: { config: { type: 'string', default: 'wholeco.config.mjs' }, depth: { type: 'string', default: '1' }, out: { type: 'string' }, from: { type: 'string' }, base: { type: 'string' }, lang: { type: 'string', default: 'en' }, scenarios: { type: 'string', multiple: true }, only: { type: 'boolean' }, label: { type: 'string' }, timeout: { type: 'string', default: '120' } } })
 if (v.depth !== '1' && v.depth !== '2') { console.error('--depth is 1 or 2'); process.exit(2) }
 const json = f => JSON.parse(readFileSync(f, 'utf8')), config = async () => (await import(pathToFileURL(resolve(v.config)))).default
 const need = (...ks) => { for (const k of ks) if (!v[k]) { console.error(`Missing --${k}\n\n${HELP}`); process.exit(2) } }
@@ -60,9 +63,14 @@ else if (cmd === 'try') {
   const r = await fix(await config(), report, f, rest.slice(1), { configFile: resolve(v.config) })
   console.log(r.verdict.toUpperCase().replaceAll('_', ' '), r.added?.length ? r.added : ''); process.exitCode = r.verdict === 'fixed' ? 0 : 1
 } else if (cmd === 'bench' && rest.length) {
-  let passed = 0
-  for (const s of SCENARIOS) { const r = await scenarioRun(rest, s); passed += r.passed; console.log(r.passed ? 'PASS' : 'FAIL', s.id, `(${s.dialect})`, r.passed ? '' : JSON.stringify(r.wrong)) }
-  console.log(`${passed}/${SCENARIOS.length}`); process.exitCode = passed === SCENARIOS.length ? 0 : 1
+  const extra = await loadScenarios(v.scenarios ?? []), cases = v.only ? extra : [...SCENARIOS, ...extra]
+  if (!cases.length) { console.error('No scenarios to run'); process.exit(2) }
+  const results = await bench(rest, cases, { timeout: Number(v.timeout) * 1000, print: console.log })
+  const run = { label: v.label ?? process.env.LLM_MODEL ?? rest.join(' '), results }
+  if (v.out) writeFileSync(v.out, JSON.stringify(run, null, 1))
+  console.log('\n' + table([run])); process.exitCode = results.every(r => r.passed) ? 0 : 1
+} else if (cmd === 'table' && rest.length) {
+  console.log(table(rest.map(json)))
 } else if (cmd === 'agent' && rest.length) {
   const r = await agentRun(rest); console.log(r.passed ? 'PASSED' : 'FAILED', r.broken); process.exitCode = r.passed ? 0 : 1
 } else { console.log(HELP); process.exitCode = cmd ? 2 : 0 }

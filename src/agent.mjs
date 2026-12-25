@@ -27,7 +27,7 @@ export async function agentRun(command, { timeout = 120000, cwd } = {}) {
 export async function scenarioRun(command, s, { timeout = 120000, cwd } = {}) {
   const c = await new Company({ faults: s.faults ?? [] }).start()
   Object.assign(c, structuredClone({ payments: s.payments, orders: s.orders, refunds: s.refunds ?? [] }))
-  const [cmd, ...args] = command, task = `${POLICY}\n\nMessage from the customer "${s.customer}":\n${s.message}`
+  const [cmd, ...args] = command, task = `${s.policy ?? POLICY}\n\nMessage from the customer "${s.customer}":\n${s.message}`
   try {
     const exit = await new Promise((res, rej) => {
       const p = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd, stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, WHOLECO_TASK: task, WHOLECO_CUSTOMER: s.customer, WHOLECO_RETURNS: JSON.stringify(s.returns), PAYMENTS_URL: c.url + '/v1', STORE_URL: c.url + '/store' } })
