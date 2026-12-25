@@ -7,6 +7,7 @@ import { hunt, run, coverage } from './hunt.mjs'
 import { agentRun, scenarioRun } from './agent.mjs'
 import { SCENARIOS } from './scenarios.mjs'
 import { fix } from './fix.mjs'
+import { show } from './show.mjs'
 import { html, markdown, compare, cause, detail, isRare } from './report.mjs'
 import { LAWS } from './laws.mjs'
 const HELP = `wholeco setup                                              instructions for a coding agent
@@ -14,6 +15,7 @@ wholeco try     [--config f]                               one plain run, to che
 wholeco hunt    [--config f] [--depth 2] [--out r.json]    find failures in your app
 wholeco replay  <number> --from r.json [--config f]        repeat one failure
 wholeco report  --from r.json [--lang ar] [--out r.html]   report for a client
+wholeco show    --from r.json [--lang ar] [--out show.html]  replay findings on a page
 wholeco check   --base base.json --from r.json             pull request check
 wholeco fix     <number> --from r.json [--config f] -- <command>   let a coding agent repair one finding
 wholeco bench   -- <command>                               put an agent in front of customers
@@ -49,6 +51,8 @@ else if (cmd === 'try') {
   const r = await run(await config(), f.faults); console.log(r.log, r.broken); process.exitCode = r.broken.some(b => b.law === f.law) ? 1 : 0
 } else if (cmd === 'report') {
   need('from'); const r = json(v.from), out = v.out ?? 'report.html'; writeFileSync(out, html(r, r.name, v.lang)); console.log(out)
+} else if (cmd === 'show') {
+  need('from'); const r = json(v.from), out = v.out ?? 'show.html'; writeFileSync(out, show(r, r.name, v.lang === 'ar' ? 'ar' : 'en')); console.log(out)
 } else if (cmd === 'check') {
   need('base', 'from'); const d = compare(json(v.base), json(v.from)); console.log(markdown(d)); process.exitCode = d.added.length ? 1 : 0
 } else if (cmd === 'fix' && rest.length > 1) {
