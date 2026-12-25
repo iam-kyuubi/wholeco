@@ -14,3 +14,24 @@ test('a membership that takes access away is not blamed for it', async () => {
   // This shop does not follow refunds made in the Dashboard, which is true and not about subscriptions.
   assert.deepEqual(r.findings.filter(f => !f.faults.some(x => x.kind === 'drop' || x.kind === 'dashboard_refund')).map(f => f.id), [])
 })
+const renewal = f => f.faults.every(x => x.kind.startsWith('renew'))
+test('a renewal that cuts access off, or is counted twice, is found', async () => {
+  delete process.env.FRAGILE
+  try {
+    process.env.BUG = 'cuts_off'
+    assert.ok((await hunt(config)).findings.some(f => f.id === 'renewal_keeps_access: subscription later renews'))
+    process.env.BUG = 'adds_days'
+    const ids = (await hunt(config)).findings.filter(renewal).map(f => f.id)
+    assert.deepEqual(ids, ['renewal_counted_once: subscription later renews_repeat'])
+  } finally { delete process.env.BUG }
+})
+test('a membership with a free trial: converting, failing and cancelling raise no false alarm', async () => {
+  delete process.env.FRAGILE; process.env.TRIAL = '1'
+  try {
+    const r = await hunt(config)
+    assert.equal(r.nothingBought, undefined); assert.equal(r.baselineBroken, undefined); assert.ok(r.coverage.tried.includes('trial'))
+    assert.deepEqual(r.findings.filter(f => !f.faults.some(x => x.kind === 'drop' || x.kind === 'dashboard_refund')).map(f => f.id), [])
+    process.env.FRAGILE = '1'
+    assert.ok((await hunt(config)).findings.some(f => f.id === 'ended_subscription_has_no_access: subscription later cancelled_outside'))
+  } finally { delete process.env.TRIAL; delete process.env.FRAGILE }
+})

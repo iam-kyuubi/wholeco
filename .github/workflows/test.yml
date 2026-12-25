@@ -26,6 +26,19 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: pip install --quiet stripe requests
       - run: node --test test/python.test.mjs
+  php:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts
+      # The runner image already carries PHP and Composer.
+      - run: php -v && composer --version
+      - run: composer install --no-interaction --no-progress --working-dir=examples/php
+      - run: node --test test/php.test.mjs
+        env: { REQUIRE_PHP: "1" }
   corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 10

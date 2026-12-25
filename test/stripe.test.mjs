@@ -110,3 +110,38 @@ test('an older pinned API version gets the older subscription shape; prices are 
     assert.equal((await stripe.subscriptions.list()).data.length, 0); assert.equal((await stripe.subscriptions.list({ status: 'all' })).data.length, 1)
   } finally { await c.stop() }
 })
+const monthly = amount => ({ currency: 'sar', unit_amount: amount, recurring: { interval: 'month' }, product_data: { name: 'Plan' } })
+const subscribed = async (stripe, c, extra = {}) => {
+  const s = await stripe.checkout.sessions.create({ mode: 'subscription', success_url: 'http://127.0.0.1/ok', line_items: [{ quantity: 1, price_data: monthly(3000) }], ...extra })
+  c.webhookUrl = null; await c.pay(s.id).catch(() => {})
+  const done = await stripe.checkout.sessions.retrieve(s.id)
+  return { done, sub: await stripe.subscriptions.retrieve(done.subscription) }
+}
+test('a trial charges nothing, then converts into a paid period', async () => {
+  const { c, stripe } = await open({ faults: [{ point: 'subscription later#1', kind: 'renews' }] })
+  try {
+    const { done, sub } = await subscribed(stripe, c, { subscription_data: { trial_period_days: 14 } })
+    assert.deepEqual([done.amount_total, done.payment_status, sub.status, sub.trial_end - sub.trial_start, c.payments.length], [0, 'no_payment_required', 'trialing', 14 * 86400, 0]); [done, sub].forEach(valid)
+    valid(await stripe.invoices.retrieve(sub.latest_invoice))
+    await c.laterInLife()
+    const after = await stripe.subscriptions.retrieve(sub.id), invoice = await stripe.invoices.retrieve(after.latest_invoice)
+    assert.deepEqual([after.status, invoice.billing_reason, invoice.amount_paid, c.payments.length, after.items.data[0].current_period_start], ['active', 'subscription_cycle', 3000, 1, sub.trial_end]); [after, invoice].forEach(valid)
+    assert.deepEqual([invoice.period_end, invoice.lines.data[0].period.end], [sub.trial_end, after.items.data[0].current_period_end])
+    ;(await stripe.events.list({ limit: 50 })).data.forEach(e => valid(e.data.object))
+  } finally { await c.stop() }
+})
+test('a plan change swaps the price without proration, and the renewal charges the new one', async () => {
+  const { c, stripe } = await open({ faults: [{ point: 'subscription later#1', kind: 'renews' }] })
+  try {
+    const { sub } = await subscribed(stripe, c), pro = await stripe.prices.create(monthly(9000)), yearly = await stripe.prices.create({ ...monthly(9000), recurring: { interval: 'year' } })
+    const item = sub.items.data[0].id
+    const changed = await stripe.subscriptions.update(sub.id, { items: [{ id: item, price: pro.id }] }); valid(changed)
+    assert.deepEqual([changed.items.data.length, changed.items.data[0].id, changed.items.data[0].price.id, c.payments.length], [1, item, pro.id, 1])
+    assert.ok([...c.ignored].some(x => x.includes('prorations')))
+    await assert.rejects(stripe.subscriptions.update(sub.id, { items: [{ id: item, price: pro.id }], proration_behavior: 'always_invoice' }), /does not simulate/)
+    await assert.rejects(stripe.subscriptions.update(sub.id, { items: [{ id: item, price: yearly.id }] }), /does not simulate/)
+    await c.laterInLife()
+    const invoice = await stripe.invoices.retrieve((await stripe.subscriptions.retrieve(sub.id)).latest_invoice); valid(invoice)
+    assert.equal(invoice.amount_paid, 9000)
+  } finally { await c.stop() }
+})

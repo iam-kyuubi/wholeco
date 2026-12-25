@@ -30,7 +30,7 @@ export default {
 - **story**: two customers buy, through the app's real routes. Put rows straight into the database only for things that existed before the purchase, such as products and accounts. If a request fails, try once more and then give up, like a person.
 - **pay(x)**: `x` is a checkout URL, session ID or client secret. If the app has its own return step, pass `{ returned: () => fetch(...) }`.
 - **accepted(ref, amount)**: call it only after the app said yes to a refund.
-- **orders**: read the database, not a page. `total` and `refunded` are in cents. `status` is `pending`, `paid`, `fulfilled`, `returned` or `cancelled`. `payment` is the stored Stripe ID. `fulfilled` is how many times the goods were delivered. Leave out what the app does not store.
+- **orders**: read the database, not a page. `total` and `refunded` are in cents. `status` is `pending`, `paid`, `fulfilled`, `returned` or `cancelled`. `payment` is the stored Stripe ID. `fulfilled` is how many times the goods were delivered. For a subscription, `paid_until` is when the paid time ends, in seconds since 1970. Leave out what the app does not store.
 - **settle**: if the app has a scheduled repair job, run it here. Leaving it out reports losses the app would have fixed.
 
 ## 3. Offer what customers do

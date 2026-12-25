@@ -1,4 +1,4 @@
-// A Stripe-compatible gateway for one-time payments, built from Stripe's MIT-licensed OpenAPI description and public docs.
+// A Stripe-compatible gateway for one-time payments and simple subscriptions, built from Stripe's MIT-licensed OpenAPI description and public docs.
 // Anything outside this list answers 501 and is reported, so an unsimulated call can never count as a pass.
 import { createHmac, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -7,7 +7,9 @@ import { Company, sleep } from './company.mjs'
 const SHAPES = JSON.parse(readFileSync(new URL('./stripe-shapes.json', import.meta.url), 'utf8'))
 export const WEBHOOK_SECRET = 'whsec_wholeco_test', API_KEY = 'sk_test_wholeco'
 export const EVENTS = ['checkout.session.completed', 'payment_intent.succeeded', 'charge.refunded']
-const PREFIX = { payment_intent: 'pi_', 'checkout.session': 'cs_test_', charge: 'ch_', refund: 're_', customer: 'cus_', product: 'prod_', price: 'price_', event: 'evt_', item: 'li_', payment_method: 'pm_', coupon: 'co_', tax_rate: 'txr_', subscription: 'sub_', subscription_item: 'si_', invoice: 'in_' }
+const PREFIX = { payment_intent: 'pi_', 'checkout.session': 'cs_test_', charge: 'ch_', refund: 're_', customer: 'cus_', product: 'prod_', price: 'price_', event: 'evt_', item: 'li_', payment_method: 'pm_', coupon: 'co_', tax_rate: 'txr_', subscription: 'sub_', subscription_item: 'si_', invoice: 'in_', line_item: 'il_' }
+// A billing period is always 30 days here. Real months differ.
+const DAY = 86400, PERIOD = 30 * DAY
 // Real API calls take time. With instant answers, two handlers never overlap and double deliveries stay hidden.
 const LATENCY_MS = 40
 const INSTANT = new Set(['card', 'link', 'paypal', 'cashapp', 'alipay', 'amazon_pay', 'revolut_pay', 'klarna', 'affirm', 'afterpay_clearpay', 'ideal', 'bancontact', 'eps', 'p24', 'blik', 'wechat_pay', 'grabpay', 'twint', 'mobilepay'])
@@ -42,7 +44,7 @@ const HANDLED = {
   payment_intent: 'amount currency customer description metadata confirm capture_method payment_method automatic_payment_methods payment_method_types receipt_email return_url off_session expand setup_future_usage error_on_requires_action use_stripe_sdk statement_descriptor statement_descriptor_suffix shipping',
   'payment_intent.update': 'amount currency customer description metadata payment_method receipt_email expand', 'payment_intent.confirm': 'payment_method return_url expand client_secret off_session receipt_email', 'payment_intent.capture': 'amount_to_capture expand', 'payment_intent.cancel': 'cancellation_reason expand', 'checkout.session.expire': 'expand',
   refund: 'payment_intent charge amount reason metadata expand', customer: 'email name phone description metadata expand', product: 'name description metadata active images expand', price: 'currency unit_amount product product_data metadata nickname active lookup_key expand recurring',
-  coupon: 'id percent_off amount_off currency duration duration_in_months name metadata expand', tax_rate: 'display_name percentage inclusive description country state jurisdiction tax_type metadata active expand', 'subscription.update': 'cancel_at_period_end metadata expand',
+  coupon: 'id percent_off amount_off currency duration duration_in_months name metadata expand', tax_rate: 'display_name percentage inclusive description country state jurisdiction tax_type metadata active expand', 'subscription.update': 'cancel_at_period_end metadata expand items proration_behavior',
 }
 const POSTS = [
   [/^\/v1\/checkout\/sessions$/, 'checkout.session', 'createSession'], [/^\/v1\/checkout\/sessions\/([^/]+)\/expire$/, 'checkout.session.expire', 'expireSession'],
@@ -60,13 +62,13 @@ const KINDS = {
   customer: ['closed_tab', 'refresh'],
   bank: ['delayed_ok', 'delayed_fail'],
   owner: ['dashboard_refund'],
-  subscription: ['renewal_fails', 'cancelled_outside'],
+  subscription: ['renewal_fails', 'cancelled_outside', 'renews', 'renews_repeat'],
 }
 
 export class StripeCompany extends Company {
   constructor({ events = EVENTS, prices = {}, coupons = {}, ...rest } = {}) {
     super(rest)
-    Object.assign(this, { events, objects: new Map(), lines: new Map(), unsupported: new Set(), ignored: new Set(), saved: new Map(), known: new Set(), dark: new Map(), outside: new Set(), ended: new Set() })
+    Object.assign(this, { events, objects: new Map(), lines: new Map(), unsupported: new Set(), ignored: new Set(), saved: new Map(), known: new Set(), dark: new Map(), outside: new Set(), ended: new Set(), renewed: [], memberships: [] })
     for (const [id, p] of Object.entries(prices)) { const product = this.put(make('product', { name: id })); this.put(make('price', { type: p.recurring ? 'recurring' : 'one_time', product: product.id, ...p, id, unit_amount_decimal: String(p.unit_amount) })) }
     for (const [id, c] of Object.entries(coupons)) this.put(make('coupon', { duration: 'once', valid: true, times_redeemed: 0, ...c, id }))
   }
@@ -136,12 +138,13 @@ export class StripeCompany extends Company {
 
   // Checkout events normally wait until the customer is back, so overlap happens only when it is injected.
   // Returns once events marked "early" are handled. The rest arrive on their own.
-  async emit(events, prefix) {
+  // `forced` delivers every one of these events in one given way.
+  async emit(events, prefix, forced) {
     const during = [], after = []
     for (const [type, object] of events) {
       const event = this.put(make('event', { type, api_version: SHAPES.version, data: { object: this.legacy(structuredClone(object)) }, pending_webhooks: 1, request: { id: null, idempotency_key: null } }))
       if (!this.events.includes(type)) continue
-      const hook = this.point(`${prefix} ${type}`), go = () => this.deliver(type, event, hook)
+      const placed = this.point(`${prefix} ${type}`), hook = forced ?? placed, go = () => this.deliver(type, event, hook)
       // A placed overlap happens before the customer is back, so nothing else calls the gateway meanwhile.
       if (hook === 'early' || (prefix === 'hook' && hook?.startsWith('overlap'))) await go()
       else if (hook === 'race') during.push(go)
@@ -162,6 +165,7 @@ export class StripeCompany extends Company {
       const out = Object.fromEntries(Object.entries(o).map(([k, v]) => [k, walk(v)]))
       if (o.object === 'subscription') Object.assign(out, { current_period_start: o.items.data[0]?.current_period_start, current_period_end: o.items.data[0]?.current_period_end })
       if (o.object === 'subscription_item' && o.price) out.plan = { id: o.price.id, object: 'plan', active: true, amount: o.price.unit_amount, currency: o.price.currency, interval: o.price.recurring?.interval, interval_count: o.price.recurring?.interval_count ?? 1, product: o.price.product, nickname: o.price.nickname ?? null, metadata: {} }
+      if (o.object === 'line_item' && o.pricing?.price_details) { const price = this.objects.get(o.pricing.price_details.price); Object.assign(out, { price, plan: price && { id: price.id, object: 'plan', amount: price.unit_amount, currency: price.currency, interval: price.recurring?.interval, product: price.product } }) }
       if (o.object === 'invoice') out.subscription = o.parent?.subscription_details?.subscription ?? null
       return out
     }
@@ -209,13 +213,16 @@ export class StripeCompany extends Company {
   createPrice(p) {
     if (!p.currency) fail('Missing required param: currency.', 'currency', 'parameter_missing')
     if (p.unit_amount === undefined) this.missing('prices without unit_amount')
+    if (p.recurring?.trial_period_days) this.missing('trials set on a price')
     const product = p.product ? this.get(p.product, 'product') : this.createProduct(p.product_data ?? {})
     return this.put(make('price', { type: p.recurring ? 'recurring' : 'one_time', ...(p.recurring && { recurring: { interval: p.recurring.interval, interval_count: Number(p.recurring.interval_count ?? 1), usage_type: 'licensed', meter: null } }), currency: p.currency, product: product.id, unit_amount: int(p.unit_amount, 'unit_amount'), unit_amount_decimal: String(p.unit_amount), nickname: p.nickname ?? null, lookup_key: p.lookup_key ?? null, metadata: plain(p.metadata) }))
   }
   createSession(p) {
     const mode = p.mode ?? 'payment'
     if (mode !== 'payment' && mode !== 'subscription') this.missing(`checkout mode=${mode}`)
-    for (const k of Object.keys(p.subscription_data ?? {})) if (k !== 'metadata') this.missing(`subscription_data.${k}`)
+    for (const k of Object.keys(p.subscription_data ?? {})) if (!['metadata', 'trial_period_days'].includes(k)) this.missing(`subscription_data.${k}`)
+    const trial = p.subscription_data?.trial_period_days === undefined ? 0 : int(p.subscription_data.trial_period_days, 'subscription_data[trial_period_days]')
+    if (p.subscription_data?.trial_period_days !== undefined && (mode !== 'subscription' || trial < 1 || trial > 730)) fail('trial_period_days must be between 1 and 730, in subscription mode.', 'subscription_data[trial_period_days]')
     // These change what the customer pays, so ignoring them would make every amount wrong.
     for (const k of ['optional_items']) if (p[k]) this.missing(`checkout ${k}`)
     if (p.payment_intent_data?.transfer_data) this.missing('payment_intent_data.transfer_data')
@@ -225,7 +232,8 @@ export class StripeCompany extends Company {
     if (p.customer) this.get(p.customer, 'customer')
     const rates = [], lines = list(p.line_items).map(l => {
       const price = l.price ? this.get(l.price, 'price') : this.createPrice(l.price_data ?? {}), quantity = int(l.quantity ?? 1, 'line_items[quantity]')
-      const amount = price.unit_amount * quantity
+      // Nothing is due today for what is on trial.
+      const amount = trial && price.recurring ? 0 : price.unit_amount * quantity
       if (price.recurring && mode !== 'subscription') fail('You must use `subscription` mode for a recurring price.', 'mode')
       if (l.dynamic_tax_rates) this.missing('dynamic_tax_rates')
       rates.push(list(l.tax_rates).map(r => this.get(r, 'tax_rate')))
@@ -261,7 +269,7 @@ export class StripeCompany extends Company {
     s.return_url = p.return_url; if (s.return_url === undefined) delete s.return_url
     // Slow bank payments are only simulated for one-time payments.
     if (mode === 'payment') this.slow(id, p)
-    this.intentData ??= new Map(); this.intentData.set(id, { subscriptionData: p.subscription_data, ...p.payment_intent_data, askAddress: p.billing_address_collection === 'required' || !!p.shipping_address_collection })
+    this.intentData ??= new Map(); this.intentData.set(id, { subscriptionData: p.subscription_data, trial, discounts: p.discounts, rates: Object.fromEntries(lines.map((l, i) => [l.price.id, rates[i]])), ...p.payment_intent_data, askAddress: p.billing_address_collection === 'required' || !!p.shipping_address_collection })
     return s
   }
   createCoupon(p) {
@@ -286,16 +294,16 @@ export class StripeCompany extends Company {
     return Math.min(off, goods)
   }
 
-  // The first payment of a subscription: the subscription, its invoice and the charge behind it.
+  // The first invoice of a subscription: the subscription, what is due today and the charge behind it.
   subscribe(s, d, events) {
     s.customer ??= this.createCustomer({ email: s.customer_email ?? 'customer@example.com' }).id
-    const lines = this.lines.get(s.id), sid = newId('subscription'), start = now(), end = start + 2592000
+    const lines = this.lines.get(s.id), sid = newId('subscription'), start = now(), end = start + (d.trial ? d.trial * DAY : PERIOD)
     const items = lines.filter(l => l.price.recurring).map(l => make('subscription_item', { subscription: sid, price: l.price, quantity: l.quantity, current_period_start: start, current_period_end: end, metadata: {} }))
-    const sub = this.put(make('subscription', { id: sid, customer: s.customer, status: 'active', currency: s.currency, metadata: plain(d.subscriptionData?.metadata), start_date: start, billing_cycle_anchor: start, cancel_at_period_end: false,
-      items: { object: 'list', url: `/v1/subscription_items?subscription=${sid}`, has_more: false, data: items } }))
-    const invoice = this.put(make('invoice', { customer: s.customer, currency: s.currency, status: 'paid', billing_reason: 'subscription_create', amount_due: s.amount_total, amount_paid: s.amount_total, amount_remaining: 0, total: s.amount_total, subtotal: s.amount_subtotal, metadata: {}, period_start: start, period_end: end,
-      parent: { type: 'subscription_details', quote_details: null, subscription_details: { subscription: sid, metadata: sub.metadata } } }))
-    sub.latest_invoice = invoice.id
+    const sub = this.put(make('subscription', { id: sid, customer: s.customer, status: d.trial ? 'trialing' : 'active', currency: s.currency, metadata: plain(d.subscriptionData?.metadata), start_date: start, billing_cycle_anchor: d.trial ? end : start, cancel_at_period_end: false,
+      ...(d.trial && { trial_start: start, trial_end: end }), items: { object: 'list', url: `/v1/subscription_items?subscription=${sid}`, has_more: false, data: items } }))
+    const billed = lines.map(l => ({ price: l.price, quantity: l.quantity, amount: l.amount_subtotal, item: items.find(i => i.price.id === l.price.id)?.id, start, end }))
+    // As on Stripe, the first invoice's own period is the moment it was made. The service period is on its lines.
+    const invoice = this.bill(sub, billed, { reason: 'subscription_create', total: s.amount_total, subtotal: s.amount_subtotal, paid: true, start, end: start })
     Object.assign(s, { subscription: sid, invoice: invoice.id })
     events.push(['customer.subscription.created', sub])
     if (s.amount_total) {
@@ -306,12 +314,61 @@ export class StripeCompany extends Company {
     }
     events.push(['invoice.paid', invoice], ['invoice.payment_succeeded', invoice])
   }
+  bill(sub, billed, { reason, total, subtotal, paid, start, end }) {
+    const id = newId('invoice')
+    const data = billed.map(b => ({ id: newId('line_item'), object: 'line_item', amount: b.amount, subtotal: b.amount, currency: sub.currency, description: this.objects.get(b.price.product)?.name ?? null, discountable: true, discounts: [], discount_amounts: [], invoice: id, livemode: false, metadata: {}, period: { start: b.start, end: b.end }, quantity: b.quantity, quantity_decimal: String(b.quantity), subscription: sub.id, pretax_credit_amounts: [], taxes: [],
+      parent: b.item ? { type: 'subscription_item_details', invoice_item_details: null, subscription_item_details: { invoice_item: null, proration: false, proration_details: null, subscription: sub.id, subscription_item: b.item } } : null,
+      pricing: { type: 'price_details', price_details: { price: b.price.id, product: b.price.product }, unit_amount_decimal: String(b.price.unit_amount) } }))
+    const invoice = this.put(make('invoice', { id, customer: sub.customer, currency: sub.currency, status: paid ? 'paid' : 'open', billing_reason: reason, amount_due: total, amount_paid: paid ? total : 0, amount_remaining: paid ? 0 : total, amount_overpaid: 0, attempt_count: total ? 1 : 0, attempted: true, total, subtotal, metadata: {}, period_start: start, period_end: end,
+      lines: { object: 'list', url: `/v1/invoices/${id}/lines`, has_more: false, data },
+      parent: { type: 'subscription_details', quote_details: null, subscription_details: { subscription: sub.id, metadata: sub.metadata } } }))
+    sub.latest_invoice = id
+    return invoice
+  }
+  // Moves a subscription into its next period and makes the invoice for it.
+  nextPeriod(sub, paid) {
+    const session = this.all('checkout.session').find(s => s.subscription === sub.id), d = this.intentData.get(session.id)
+    const old = { start: sub.items.data[0].current_period_start, end: sub.items.data[0].current_period_end }, start = old.end, end = start + PERIOD
+    const billed = sub.items.data.map(i => ({ price: i.price, quantity: i.quantity, amount: i.price.unit_amount * i.quantity, item: i.id, start, end }))
+    const subtotal = billed.reduce((a, b) => a + b.amount, 0)
+    // A coupon used once does not come back. Exclusive tax rates from checkout stay with their price.
+    const kept = list(d.discounts).filter(x => this.get(x.coupon, 'coupon').duration !== 'once')
+    const off = this.discount(kept, subtotal, sub.currency)
+    const tax = billed.reduce((a, b) => a + (d.rates[b.price.id] ?? []).filter(r => !r.inclusive).reduce((t, r) => t + Math.round((b.amount - (subtotal ? Math.round(off * b.amount / subtotal) : 0)) * r.percentage / 100), 0), 0)
+    // As on Stripe, a renewal invoice's own period looks back one period.
+    const invoice = this.bill(sub, billed, { reason: 'subscription_cycle', total: subtotal - off + tax, subtotal, paid, start: old.start, end: old.end })
+    if (paid) for (const i of sub.items.data) Object.assign(i, { current_period_start: start, current_period_end: end })
+    return { invoice, session, old, end }
+  }
   updateSubscription(p, id, events) {
     const sub = this.get(id, 'subscription')
     if (sub.status === 'canceled') fail('A canceled subscription can only update its cancellation_details and metadata.')
+    if (p.items) this.changePlan(sub, p)
     if (p.cancel_at_period_end !== undefined) sub.cancel_at_period_end = yes(p.cancel_at_period_end)
     if (p.metadata) sub.metadata = Object.fromEntries(Object.entries({ ...sub.metadata, ...p.metadata }).filter(([, v]) => v !== ''))
     events.push(['customer.subscription.updated', sub]); return sub
+  }
+  // Swaps, adds or removes items. No proration is calculated: the next invoice charges the new prices in full.
+  changePlan(sub, p) {
+    const behaviour = p.proration_behavior ?? 'create_prorations'
+    if (behaviour === 'always_invoice') this.missing('proration_behavior=always_invoice')
+    if (behaviour !== 'none') this.ignored.add('subscription.update prorations (not calculated)')
+    const items = [...sub.items.data], interval = i => `${i.price.recurring.interval_count ?? 1} ${i.price.recurring.interval}`, was = interval(items[0])
+    for (const change of list(p.items)) {
+      for (const k of Object.keys(change)) if (!['id', 'price', 'price_data', 'quantity', 'deleted'].includes(k)) this.missing(`subscription items.${k}`)
+      const at = change.id === undefined ? -1 : items.findIndex(i => i.id === change.id)
+      if (change.id !== undefined && at < 0) fail(`No such subscription item: '${change.id}'`, 'items', 'resource_missing', 404)
+      if (yes(change.deleted)) { if (at < 0) fail('An item to delete needs its id.', 'items'); items.splice(at, 1); continue }
+      const price = change.price ? this.get(change.price, 'price') : change.price_data ? this.createPrice(change.price_data) : items[at]?.price
+      if (!price?.recurring) fail('A subscription needs a recurring price.', 'items')
+      const quantity = change.quantity === undefined ? items[at]?.quantity ?? 1 : int(change.quantity, 'items[quantity]')
+      if (at >= 0) items[at] = { ...items[at], price, quantity }
+      else items.push(make('subscription_item', { subscription: sub.id, price, quantity, current_period_start: items[0].current_period_start, current_period_end: items[0].current_period_end, metadata: {} }))
+    }
+    if (!items.length) fail('A subscription needs at least one item.', 'items')
+    // A new billing interval bills at once on Stripe, which is not simulated.
+    if (items.some(i => interval(i) !== was)) this.missing('changing the billing interval')
+    sub.items = { ...sub.items, data: items }
   }
   endSubscription(id, events) {
     const sub = this.get(id, 'subscription')
@@ -319,17 +376,37 @@ export class StripeCompany extends Company {
     Object.assign(sub, { status: 'canceled', canceled_at: now(), ended_at: now() }); this.ended.add(sub.id)
     events.push(['customer.subscription.deleted', sub]); return sub
   }
-  // What happens to a subscription later: the next charge fails for good, or someone cancels it in the Dashboard.
+  // What happens to a subscription later: it renews (or a trial turns into a paid plan), the next charge fails
+  // for good, or someone cancels it in the Dashboard.
   async laterInLife() {
-    const p = this.payments.find(p => p.subscription && this.get(p.subscription).status === 'active')
-    const kind = p && this.point('subscription later')
+    const sub = this.all('subscription').reverse().find(s => s.status === 'active' || s.status === 'trialing')
+    const kind = sub && this.point('subscription later')
     if (!kind) return
-    const events = [], sub = this.get(p.subscription)
-    if (kind === 'renewal_fails') {
-      const first = this.get(sub.latest_invoice), invoice = this.put({ ...structuredClone(first), id: newId('invoice'), status: 'open', billing_reason: 'subscription_cycle', amount_paid: 0, amount_remaining: first.amount_due, attempt_count: 1 })
-      sub.latest_invoice = invoice.id; sub.status = 'past_due'
-      events.push(['invoice.payment_failed', invoice], ['customer.subscription.updated', sub])
-      await this.emit(events.splice(0), 'webhook'); await this.settled()
+    const events = []
+    // One set to end with its period is never charged again.
+    if (kind.startsWith('renew') && !sub.cancel_at_period_end) {
+      // What the shop says now, to compare with what it says after the renewal.
+      if (kind !== 'renewal_fails') this.before = await this.snapshot?.()
+      if (sub.status === 'trialing') events.push(['customer.subscription.trial_will_end', structuredClone(sub)])
+      if (kind === 'renewal_fails') {
+        const { invoice } = this.nextPeriod(sub, false)
+        sub.status = 'past_due'
+        events.push(['invoice.payment_failed', invoice], ['customer.subscription.updated', sub])
+        await this.emit(events.splice(0), 'webhook'); await this.settled()
+      } else {
+        const { invoice, session, old, end } = this.nextPeriod(sub, true)
+        sub.status = 'active'
+        events.push(['customer.subscription.updated', sub])
+        if (invoice.total) {
+          const pi = this.createIntent({ amount: invoice.total, currency: sub.currency, customer: sub.customer }, null, [])
+          this.charge(pi, events)
+          Object.assign(this.payments.at(-1), { session: session.id, subscription: sub.id, renewal: true })
+        }
+        this.renewed.push({ subscription: sub.id, from: old.end, to: end })
+        events.push(['invoice.paid', invoice], ['invoice.payment_succeeded', invoice])
+        await this.emit(events, 'webhook', kind === 'renews_repeat' ? 'repeat' : undefined)
+        return
+      }
     }
     // Stripe gives up after its retries and cancels.
     this.endSubscription(sub.id, events)
@@ -476,7 +553,7 @@ export class StripeCompany extends Company {
   // Once the story is over, the owner may refund someone straight from the Stripe Dashboard, outside the app.
   async afterStory() {
     await this.laterInLife(); await this.settled()
-    const p = this.payments.find(p => !this.refunded(p.id))
+    const p = this.payments.find(p => !p.renewal && !this.refunded(p.id))
     if (!p || this.point('owner refund') !== 'dashboard_refund') return
     const events = []; this.createRefund({ charge: p.id }, null, events); this.outside.add(p.id)
     await this.emit(events, 'webhook')
@@ -484,12 +561,22 @@ export class StripeCompany extends Company {
 
   // Link each payment to an order by whatever the app stored: a session, a PaymentIntent, metadata or a reference.
   resolve(orders) {
+    const find = (ids, refs) => orders.find(o => o.payment && [].concat(o.payment).some(x => ids.includes(x))) ?? orders.find(o => refs.includes(String(o.ref)))
+    const values = (...objects) => objects.flatMap(o => Object.values(o ?? {})).filter(Boolean).map(String)
     for (const p of this.payments) {
       const pi = this.get(p.intent), s = this.all('checkout.session').find(s => s.payment_intent === pi.id || s.id === p.session), sub = p.subscription && this.get(p.subscription)
-      const ids = [p.id, pi.id, s?.id, sub?.id].filter(Boolean), refs = [s?.client_reference_id, ...Object.values(s?.metadata ?? {}), ...Object.values(pi.metadata ?? {}), ...Object.values(sub?.metadata ?? {})].filter(Boolean).map(String)
-      const order = orders.find(o => o.payment && [].concat(o.payment).some(x => ids.includes(x))) ?? orders.find(o => refs.includes(String(o.ref)))
+      const ids = [p.id, pi.id, s?.id, sub?.id].filter(Boolean), refs = [s?.client_reference_id, ...values(s?.metadata, pi.metadata, sub?.metadata)].filter(Boolean).map(String)
+      const order = find(ids, refs)
       p.order_ref = order ? String(order.ref) : refs[0] ?? pi.id
       p.ended = !!sub && this.ended.has(sub.id)
     }
+    this.memberships = this.all('subscription').map(sub => {
+      const s = this.all('checkout.session').find(s => s.subscription === sub.id), paid = this.payments.filter(p => p.subscription === sub.id)
+      const refs = [s?.client_reference_id, ...values(s?.metadata, sub.metadata)].filter(Boolean).map(String), order = find([s?.id, sub.id].filter(Boolean), refs)
+      const ref = paid.find(p => !p.renewal)?.order_ref ?? (order ? String(order.ref) : refs[0] ?? sub.id)
+      // A later charge belongs to the same order as the first one.
+      for (const p of paid) p.order_ref = ref
+      return { ref, trial: !!sub.trial_start, ended: this.ended.has(sub.id), renewals: this.renewed.filter(r => r.subscription === sub.id) }
+    })
   }
 }

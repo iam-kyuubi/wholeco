@@ -25,11 +25,11 @@ Every result also lists what was not covered.
 
 ## With Stripe
 
-Set `gateway: 'stripe'` in the config; see `examples/stripe.config.mjs`. A Node app needs no code changes: calls to `*.stripe.com` are sent to the simulated company, and test keys are supplied. Your real keys are not used. Apps in other languages must point their Stripe library at `STRIPE_API_BASE`.
+Set `gateway: 'stripe'` in the config; see `examples/stripe.config.mjs`. A Node app needs no code changes: calls to `*.stripe.com` are sent to the simulated company, and test keys are supplied. Your real keys are not used. Python and Composer-based PHP apps are redirected too; others must point their Stripe library at `STRIPE_API_BASE`.
 
-**Simulated:** one-time payments with hosted Checkout Sessions and PaymentIntents, manual capture, refunds, customers, products, prices, events, idempotency keys and signed webhooks.
+**Simulated:** one-time payments with hosted Checkout Sessions and PaymentIntents, manual capture, refunds, customers, products, prices, coupons, tax rates, subscriptions started by Checkout (renewal, trial, plan change without proration, cancellation), events, idempotency keys and signed webhooks. Details in [docs/stripe.md](docs/stripe.md).
 
-**Not simulated:** subscriptions, invoices, coupons, tax, shipping rates, Connect, disputes, 3-D Secure. An app that calls one is reported as "not tested", never as passing.
+**Not simulated:** proration, invoices an app creates, promotion codes, tax calculation, saved shipping rates, Connect, disputes, 3-D Secure. An app that calls one is reported as "not tested", never as passing.
 
 **What the responses are checked against:** Stripe's published OpenAPI schema and the official Node library. They have **not** been compared with Stripe's test mode.
 

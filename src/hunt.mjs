@@ -17,11 +17,14 @@ const kill = (c, wrapped, group) => new Promise(r => {
   else c.kill('SIGKILL')
 })
 
+const PHP = fileURLToPath(new URL('./php', import.meta.url))
 // Test values replace whatever keys the developer's own shell holds.
 const stripeEnv = url => ({
   WHOLECO_STRIPE_URL: url, STRIPE_API_BASE: url, STRIPE_SECRET_KEY: API_KEY, STRIPE_API_KEY: API_KEY, STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
   // The same redirect for a Python app.
   PYTHONPATH: [fileURLToPath(new URL('./python', import.meta.url)), process.env.PYTHONPATH].filter(Boolean).join(delimiter),
+  // For PHP: an extra ini folder that runs a small file before the app. The empty first entry keeps PHP's own folder.
+  PHP_INI_SCAN_DIR: [process.env.PHP_INI_SCAN_DIR ?? '', PHP].join(delimiter), WHOLECO_PHP_PREPEND: `${PHP}/redirect.php`,
   NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${new URL('./redirect.mjs', import.meta.url).href}`.trim(),
 })
 
@@ -34,7 +37,8 @@ export async function run(config, faults = []) {
   const company = await (own ? own.create(faults, config) : stripe ? new StripeCompany({ faults, events: config.events, prices: config.prices, coupons: config.coupons }) : new Company({ faults })).start(), port = await freePort(), app = `http://127.0.0.1:${port}`
   company.webhookUrl = app + (config.webhookPath ?? '/webhooks')
   config.meet?.(company)
-  const [cmd, ...args] = config.command
+  // "$PORT" in the command is for servers that take the port as an argument.
+  const [cmd, ...args] = config.command.map(a => a.replaceAll('$PORT', port))
   let err = '', extra
   try { extra = config.env?.({ app }) } catch (e) { await company.stop(); throw e }
   const child = spawn(cmd === 'node' ? process.execPath : cmd, args, { cwd: config.cwd, detached: !!config.helpers && process.platform !== 'win32', stdio: ['ignore', config.keepStderr ? 'pipe' : 'ignore', 'pipe'], env: { ...process.env, PORT: String(port), APP_URL: app, ...(own ? own.env(company.url) : stripe ? stripeEnv(company.url) : { PAYMENTS_URL: company.url, WEBHOOK_SECRET: SECRET }), ...extra } })
@@ -44,13 +48,14 @@ export async function run(config, faults = []) {
       try { await fetch(app + (config.health ?? '/')); break } catch { if (i > (config.startSeconds ?? 20) * 40 || child.exitCode !== null) throw new Error('app did not start: ' + err); await sleep(25) }
     }
     const returns = []; let units
+    company.snapshot = async () => structuredClone(await config.orders({ app }))
     // `does('two_tabs')` marks something a customer may do. It is false in the plain run, and the hunt then tries it.
     await config.story({ app, does: act => company.point(`customer ${act}`) === act, pay: (x, o) => company.pay(x, o), accepted: (ref, amount) => returns.push({ ref: String(ref), amount }), stock: n => units = n, settled: () => company.settled() })
     await company.settled(); await company.afterStory(); await company.settled()
     if (config.settle) { await config.settle({ app }); await company.settled() }
     const orders = await config.orders({ app })
     company.resolve(orders)
-    return { orders, paid: company.payments.length, refunds: company.refunds.length, faults, broken: judge(company, orders, returns, units), options: company.points.flatMap(point => (ACT.exec(point)?.slice(1) ?? company.kinds(point)).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
+    return { orders, paid: company.payments.length, refunds: company.refunds.length, trials: company.memberships?.filter(m => m.trial).length ?? 0, faults, broken: judge(company, orders, returns, units), options: company.points.flatMap(point => (ACT.exec(point)?.slice(1) ?? company.kinds(point)).map(kind => ({ point, kind }))), log: company.log, stderr: config.keepStderr ? err : undefined, unsupported: [...company.unsupported ?? []], ignored: [...company.ignored ?? []] }
   } catch (e) {
     // A fault that takes the whole app down is a result, not a reason to stop the hunt.
     for (let i = 0; i < 20 && child.exitCode === null && child.signalCode === null; i++) await sleep(25)
@@ -73,7 +78,7 @@ export function coverage(base, config) {
   add(base.refunds > 0, 'refunds', 'the story asks for no refund')
   for (const act of PEOPLE) add(seen.has(act), act, 'the story does not offer it')
   if (full && config.gateway !== 'stripe') add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund')
-  if (config.gateway === 'stripe') { add(seen.has('delayed_ok'), 'delayed_payment', 'the app takes instant payment methods only'); add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund'); if (seen.has('renewal_fails')) tried.push('subscription_end') }
+  if (config.gateway === 'stripe') { add(seen.has('delayed_ok'), 'delayed_payment', 'the app takes instant payment methods only'); add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund'); if (seen.has('renewal_fails')) tried.push('subscription_end', 'renewal'); if (base.trials) tried.push('trial') }
   return { tried, missed }
 }
 const lawsOf = r => new Set(r.broken.map(b => b.law))
@@ -86,7 +91,7 @@ export async function hunt(config, { depth = 1, replays = 5, workers = Math.max(
   if (base.unsupported.length) return { unsupported: base.unsupported, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
   if (base.broken.length) return { baselineBroken: base.broken, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
   // Nobody managed to buy anything, so an empty list of findings would be a false all-clear.
-  if (!base.paid) return { nothingBought: true, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
+  if (!base.paid && !base.trials) return { nothingBought: true, log: base.log, stderr: base.stderr, tried: 1, findings: [], unstable: [] }
   const singles = base.options.filter(o => !skip.includes(o.kind)).map(o => [o])
   let sets = singles
   if (depth > 1) sets = [...singles, ...singles.flatMap((a, i) => singles.slice(i + 1).filter(b => b[0].point !== a[0].point).map(b => [...a, ...b]))]

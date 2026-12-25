@@ -3,3 +3,5 @@ node_modules/
 /good*.json
 /report*.html
 *.log
+examples/php/vendor/
+examples/php/composer.lock
