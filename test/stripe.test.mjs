@@ -4,21 +4,7 @@ import http from 'node:http'
 import { readFileSync } from 'node:fs'
 import Stripe from 'stripe'
 import { StripeCompany, WEBHOOK_SECRET, API_KEY, parseForm } from '../src/stripe.mjs'
-
-// Every object we return is checked against Stripe's own published schema.
-const { schemas } = JSON.parse(readFileSync(new URL('./stripe-schema.json', import.meta.url), 'utf8'))
-function check(v, s, at) {
-  if (s.$ref) return check(v, schemas[s.$ref], at)
-  if (v === null) return s.nullable ? [] : [`${at} is null`]
-  if (s.anyOf) { const tries = s.anyOf.map(x => check(v, x, at)); return tries.some(t => !t.length) ? [] : tries[0] }
-  if (s.enum && !s.enum.includes(v)) return [`${at}: ${v} is not allowed`]
-  const type = Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v
-  if (s.type && s.type !== type && !(s.type === 'number' && type === 'integer')) return [`${at} should be ${s.type}, got ${type}`]
-  if (type === 'array') return v.flatMap((x, i) => check(x, s.items ?? {}, `${at}[${i}]`))
-  if (type !== 'object' || !s.properties) return []
-  return [...(s.required ?? []).filter(k => v[k] === undefined).map(k => `${at}.${k} is missing`), ...Object.keys(v).filter(k => v[k] !== undefined).flatMap(k => s.properties[k] ? check(v[k], s.properties[k], `${at}.${k}`) : [`${at}.${k} is not in the schema`])]
-}
-const valid = o => assert.deepEqual(check(JSON.parse(JSON.stringify(o)), schemas[o.object], o.object), [])
+import { check, valid, schemas } from './schema.mjs'
 const open = async (opts = {}, client = {}) => { const c = await new StripeCompany(opts).start(), u = new URL(c.url); return { c, stripe: new Stripe(API_KEY, { host: u.hostname, port: u.port, protocol: 'http', ...client }) } }
 const line = { quantity: 2, price_data: { currency: 'sar', unit_amount: 500, product_data: { name: 'Tea' } } }
 
@@ -137,8 +123,8 @@ test('a plan change swaps the price, and the renewal adds the proration to the n
     const item = sub.items.data[0].id
     const changed = await stripe.subscriptions.update(sub.id, { items: [{ id: item, price: pro.id }] }); valid(changed)
     assert.deepEqual([changed.items.data.length, changed.items.data[0].id, changed.items.data[0].price.id, c.payments.length], [1, item, pro.id, 1])
-    await assert.rejects(stripe.subscriptions.update(sub.id, { items: [{ id: item, price: pro.id }], proration_behavior: 'always_invoice' }), /does not simulate/)
-    await assert.rejects(stripe.subscriptions.update(sub.id, { items: [{ id: item, price: yearly.id }] }), /does not simulate/)
+    await assert.rejects(stripe.subscriptions.update(sub.id, { items: [{ id: item, price: pro.id }], payment_behavior: 'pending_if_incomplete', proration_behavior: 'other' }), /does not simulate/)
+    await assert.rejects(stripe.subscriptions.update(sub.id, { items: [{ price: yearly.id }] }), /does not simulate/)
     await c.laterInLife()
     const invoice = await stripe.invoices.retrieve((await stripe.subscriptions.retrieve(sub.id)).latest_invoice); valid(invoice)
     // The new price, plus the difference for the whole period that had barely started.

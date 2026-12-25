@@ -1,4 +1,4 @@
-// A membership written with the official Stripe library. FRAGILE=1 never takes access away. TRIAL=1 starts with 14 free days.
+// A membership written with the official Stripe library. FRAGILE=1 never takes access away, not even after a lost dispute. TRIAL=1 starts with 14 free days.
 // BUG=adds_days counts days per invoice event, and BUG=cuts_off removes access whenever the subscription changes.
 import http from 'node:http'
 import Stripe from 'stripe'
@@ -8,7 +8,7 @@ async function activate(sessionId) {
   const s = await stripe.checkout.sessions.retrieve(sessionId), m = members.get(s.client_reference_id)
   if (!m || !['paid', 'no_payment_required'].includes(s.payment_status)) return
   const sub = await stripe.subscriptions.retrieve(s.subscription)
-  if (sub.status === 'active' || sub.status === 'trialing') Object.assign(m, { status: 'paid', subscription: sub.id, paid_until: Math.max(m.paid_until ?? 0, sub.items.data[0].current_period_end) })
+  if (sub.status === 'active' || sub.status === 'trialing') Object.assign(m, { status: 'paid', subscription: sub.id, customer: sub.customer, paid_until: Math.max(m.paid_until ?? 0, sub.items.data[0].current_period_end) })
 }
 http.createServer(async (q, s) => {
   let raw = ''; for await (const c of q) raw += c
@@ -26,6 +26,11 @@ http.createServer(async (q, s) => {
       if (event.type === 'checkout.session.completed') await activate(event.data.object.id)
       if (event.type === 'customer.subscription.deleted' && !FRAGILE) for (const m of members.values()) if (m.subscription === event.data.object.id) m.status = 'cancelled'
       if (event.type === 'customer.subscription.updated' && BUG === 'cuts_off') for (const m of members.values()) if (m.subscription === event.data.object.id) m.status = 'pending'
+      const dispute = event.data.object
+      if (event.type === 'charge.dispute.closed' && dispute.status === 'lost' && !FRAGILE) {
+        const { customer } = await stripe.paymentIntents.retrieve(dispute.payment_intent)
+        for (const m of members.values()) if (m.customer === customer) m.status = 'cancelled'
+      }
       if (event.type === 'invoice.paid' && event.data.object.billing_reason === 'subscription_cycle') {
         const invoice = event.data.object
         for (const m of members.values()) if (m.subscription === invoice.parent.subscription_details.subscription) {

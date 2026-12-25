@@ -19,7 +19,7 @@ Tell your agent: "run `wholeco setup` and follow it". It reads your app, writes 
 |---|---|
 | Network | a lost reply, a failed request, an event that is early, late, repeated or missing |
 | People | paying from two tabs, changing the cart during payment, cancelling and then paying, two buyers for the last item |
-| Time and owners | a payment that takes days and then succeeds or fails, a refund made in the Stripe Dashboard |
+| Time and owners | a payment that takes days and then succeeds or fails, a refund made in the Stripe Dashboard, a card dispute that is lost or won |
 
 Every result also lists what was not covered.
 
@@ -27,9 +27,9 @@ Every result also lists what was not covered.
 
 Set `gateway: 'stripe'` in the config; see `examples/stripe.config.mjs`. A Node app needs no code changes: calls to `*.stripe.com` are sent to the simulated company, and test keys are supplied. Your real keys are not used. Python and Composer-based PHP apps are redirected too; others must point their Stripe library at `STRIPE_API_BASE`.
 
-**Simulated:** one-time payments with hosted Checkout Sessions and PaymentIntents, manual capture, refunds, customers, products, prices, coupons, tax rates, subscriptions started by Checkout (renewal, trial, plan change with proration on the next invoice, cancellation), events, idempotency keys and signed webhooks. Details in [docs/stripe.md](docs/stripe.md).
+**Simulated:** one-time payments with hosted Checkout Sessions and PaymentIntents, manual capture, refunds, customers, products, prices, coupons, promotion codes, tax rates, subscriptions started by Checkout or the API (renewal, trial, plan and interval change, proration on the next invoice or at once, cancellation), card disputes, events, idempotency keys and signed webhooks. Details in [docs/stripe.md](docs/stripe.md).
 
-**Not simulated:** immediate proration invoices, invoices an app creates, promotion codes, tax calculation, saved shipping rates, Connect, disputes, 3-D Secure. An app that calls one is reported as "not tested", never as passing.
+**Not simulated:** invoices an app creates, tax calculation, saved shipping rates, Connect, payouts, 3-D Secure. An app that calls one is reported as "not tested", never as passing.
 
 **What the responses are checked against:** Stripe's published OpenAPI schema and the official Node library. They have **not** been compared with Stripe's test mode.
 

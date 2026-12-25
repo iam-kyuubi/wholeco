@@ -14,6 +14,7 @@ export const LAWS = {
   ended_subscription_has_no_access: 'Access ends when the subscription ends',
   renewal_keeps_access: 'A paid renewal does not take access away',
   renewal_counted_once: 'One renewal payment buys one period, not more',
+  lost_dispute_ends_access: 'A lost dispute does not leave the order waiting for delivery or the access open',
 }
 export function judge(company, orders, returns = [], units) {
   const broken = [], add = (law, order, detail) => broken.push({ law, order, detail })
@@ -38,9 +39,17 @@ export function judge(company, orders, returns = [], units) {
     if (cutOff) add('renewal_keeps_access', ref, { order: order?.status ?? 'missing' })
     // Only extending too far is judged: no time passes here, so an app that counts from today cannot be told apart from one that did nothing.
     const days = before?.paid_until && order?.paid_until ? (Number(order.paid_until) - Number(before.paid_until)) / 86400 : NaN
-    if (days > 45 * renewals) add('renewal_counted_once', ref, { days: Math.round(days) })
+    // Half a month of slack on top of what was bought.
+    const bought = renewals ? member.renewals.reduce((a, r) => a + (r.to - r.from || 30 * 86400) / 86400 + 15, 0) : 0
+    if (days > bought) add('renewal_counted_once', ref, { days: Math.round(days) })
     if (over && live && order.status !== 'returned') add('ended_subscription_has_no_access', ref, { order: order.status })
-    if (captured > refunded && !live && !over && !cutOff) add('paid_order_is_live', ref, { held: captured - refunded, order: order?.status ?? 'missing' })
+    // Disputed money is not held for sure, and a shop may stop serving someone who disputes even if the bank sides with the shop.
+    const held = pays.filter(p => !p.dispute).reduce((a, p) => a + p.amount - company.refunded(p.id), 0)
+    if (held > 0 && !live && !over && !cutOff) add('paid_order_is_live', ref, { held, order: order?.status ?? 'missing' })
+    // Only what can still be taken back: goods already delivered are gone, and a later renewal paid for later time.
+    const lost = pays.some(p => p.dispute === 'lost') && pays.every(p => p.dispute === 'lost' || company.refunded(p.id) >= p.amount)
+    const open = member ? !renewals && live && order.status !== 'returned' : order?.status === 'paid' && !(order.fulfilled > 0)
+    if (lost && !over && open) add('lost_dispute_ends_access', ref, { order: order.status })
     if (order && captured - refunded > order.total) add('charged_once', ref, { captured, total: order.total })
     // One unit of slack for rounding. A refund explains a smaller amount, and an order made twice is already reported as such.
     if (live && captured > 0 && !refunded && !(order.fulfilled > 1) && order.total - captured > 1) add('paid_in_full', ref, { captured, total: order.total })

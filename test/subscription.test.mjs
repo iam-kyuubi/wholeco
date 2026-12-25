@@ -6,6 +6,7 @@ test('a membership that never takes access away is found', async () => {
   process.env.FRAGILE = '1'
   const ids = (await hunt(config)).findings.map(f => f.id)
   for (const kind of ['cancelled_outside', 'renewal_fails']) assert.ok(ids.includes(`ended_subscription_has_no_access: subscription later ${kind}`), ids.join('\n'))
+  assert.ok(ids.includes('lost_dispute_ends_access: cardholder dispute dispute_lost'), ids.join('\n'))
 })
 test('a membership that takes access away is not blamed for it', async () => {
   delete process.env.FRAGILE

@@ -78,7 +78,7 @@ export function coverage(base, config) {
   add(base.refunds > 0, 'refunds', 'the story asks for no refund')
   for (const act of PEOPLE) add(seen.has(act), act, 'the story does not offer it')
   if (full && config.gateway !== 'stripe') add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund')
-  if (config.gateway === 'stripe') { add(seen.has('delayed_ok'), 'delayed_payment', 'the app takes instant payment methods only'); add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund'); if (seen.has('renewal_fails')) tried.push('subscription_end', 'renewal'); if (base.trials) tried.push('trial') }
+  if (config.gateway === 'stripe') { add(seen.has('dispute_lost'), 'disputes', 'there was no payment left to dispute'); add(seen.has('delayed_ok'), 'delayed_payment', 'the app takes instant payment methods only'); add(seen.has('dashboard_refund'), 'dashboard_refund', 'there was no payment left to refund'); if (seen.has('renewal_fails')) tried.push('subscription_end', 'renewal'); if (base.trials) tried.push('trial') }
   return { tried, missed }
 }
 const lawsOf = r => new Set(r.broken.map(b => b.law))

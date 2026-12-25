@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        file: [all, redirect, pairs, stripe, stripe-fragile, stripe-sturdy, subscription, fix, bench]
+        file: [all, redirect, pairs, stripe, stripe-fragile, stripe-sturdy, subscription, fix, bench, money]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: npm ci --ignore-scripts
-      - run: pip install --quiet stripe requests
+      - run: pip install --quiet stripe requests django
       - run: node --test test/python.test.mjs
   php:
     runs-on: ubuntu-latest
@@ -37,8 +37,26 @@ jobs:
       # The runner image already carries PHP and Composer.
       - run: php -v && composer --version
       - run: composer install --no-interaction --no-progress --working-dir=examples/php
+      - name: Make a fresh Laravel app with the example shop in it
+        run: |
+          composer create-project --no-interaction --no-progress laravel/laravel "$RUNNER_TEMP/laravel"
+          composer require --no-interaction --no-progress stripe/stripe-php --working-dir="$RUNNER_TEMP/laravel"
+          cp examples/laravel/app.php "$RUNNER_TEMP/laravel/bootstrap/app.php"
+          cp examples/laravel/shop.php "$RUNNER_TEMP/laravel/routes/shop.php"
       - run: node --test test/php.test.mjs
-        env: { REQUIRE_PHP: "1" }
+        env: { REQUIRE_PHP: "1", LARAVEL_DIR: "${{ runner.temp }}/laravel" }
+  # The same objects again, against Stripe's full published description at a fixed commit.
+  spec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts
+      - run: curl -sSfL -o "$RUNNER_TEMP/spec3.json" https://raw.githubusercontent.com/stripe/openapi/2b75040c793dde22a3382eed6054a4bdbcf6e028/openapi/spec3.json
+      - run: node --test test/money.test.mjs test/stripe.test.mjs
+        env: { STRIPE_SPEC: "${{ runner.temp }}/spec3.json" }
   corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 10
